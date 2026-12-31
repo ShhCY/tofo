@@ -1,0 +1,9 @@
+node_modules/
+web/dist/
+release/
+*.jks
+*.key
+*.idsig
+*.log
+__pycache__/
+*.syso

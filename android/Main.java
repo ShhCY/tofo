@@ -1,0 +1,168 @@
+package io.tofo.app;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.*;
+import android.provider.*;
+import android.view.*;
+import android.widget.*;
+import java.io.File;
+import java.net.*;
+import java.util.*;
+
+public class Main extends Activity {
+    LinearLayout panel;
+    TextView state, root, quick;
+    Button start, open, stop;
+    EditText name, port, alias;
+    CheckBox ro;
+    Spinner network;
+    SharedPreferences prefs;
+    String dir, drop;
+    final Handler timer = new Handler(Looper.getMainLooper());
+    final List<View> controls = new ArrayList<>();
+    final ArrayList<String> ips = new ArrayList<>();
+    int dp(int n) { return Math.round(getResources().getDisplayMetrics().density*n); }
+    <T extends TextView> T add(T view, String text, int size) {
+        view.setText(text);
+        view.setTextSize(size);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1,-2);
+        params.topMargin=dp(9);
+        panel.addView(view, params);
+        return view;
+    }
+    EditText field(String label, String value) {
+        add(new TextView(this),label,14);
+        EditText e=add(new EditText(this),value,16);
+        e.setSingleLine();
+        controls.add(e);
+        return e;
+    }
+    Button button(String label, View.OnClickListener action) {
+        Button b=add(new Button(this),label,15);
+        b.setOnClickListener(action);
+        return b;
+    }
+    void message(String text) { Toast.makeText(this,text,Toast.LENGTH_LONG).show(); }
+    void addresses() {
+        ips.clear();
+        try {
+            for(NetworkInterface nic: Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                for(InetAddress a: Collections.list(nic.getInetAddresses())) {
+                    if(a instanceof Inet4Address && (a.isSiteLocalAddress() || a.isLinkLocalAddress())) ips.add(a.getHostAddress());
+                }
+            }
+        } catch(Exception ignored) {}
+        ArrayList<String> options=new ArrayList<>(ips);
+        options.add(0,"全部局域网地址");
+        network.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,options));
+        int selected=options.indexOf(prefs.getString("bind",""));
+        if(selected>0)network.setSelection(selected);
+    }
+    @Override public void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        ScrollView scroll=new ScrollView(this);
+        panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(22),dp(20),dp(22),dp(40));
+        scroll.addView(panel);
+        setContentView(scroll);
+        scroll.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(0,i.getInsets(WindowInsets.Type.systemBars()).top,0,i.getInsets(WindowInsets.Type.systemBars()).bottom);return i;});
+        prefs=getSharedPreferences("node",MODE_PRIVATE);
+        dir=prefs.getString("dir","");
+        drop=prefs.getString("quick","");
+        add(new TextView(this),"来去 Tofo",26).setTextColor(0xffc2410c);
+        state=add(new TextView(this),"",15);
+        state.setTextIsSelectable(true);
+        start=button("启动共享",v->startNode());
+        start.setBackgroundColor(0xffc2410c);
+        start.setTextColor(0xffffffff);
+        open=button("打开工作区 · 配对与二维码",v->{
+            if(!Share.local.isEmpty())startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Share.local)).addCategory(Intent.CATEGORY_BROWSABLE));
+        });
+        stop=button("停止共享",v->stopService(new Intent(this,Share.class)));
+        button("复制局域网地址",v->{
+            if(Share.lan.isEmpty())return;
+            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Tofo",Share.lan));
+            message("地址已复制");
+        });
+        add(new TextView(this),"停止服务后可调整设置。系统省电策略可能中断后台传输。",14);
+        name=field("设备名称",prefs.getString("name",Build.MODEL));
+        root=add(new TextView(this),"",14);
+        controls.add(button("选择共享目录",v->pick(1)));
+        controls.add(button("取消共享目录",v->{dir="";savePaths();}));
+        alias=field("目录别名",prefs.getString("alias","共享文件"));
+        ro=add(new CheckBox(this),"共享目录只读",16);
+        ro.setChecked(prefs.getBoolean("ro",false));
+        controls.add(ro);
+        quick=add(new TextView(this),"",14);
+        controls.add(button("选择快传位置",v->pick(2)));
+        controls.add(button("恢复默认快传位置",v->{drop="";savePaths();}));
+        add(new TextView(this),"网络接口",14);
+        network=new Spinner(this);
+        panel.addView(network);
+        controls.add(network);
+        port=field("局域网 HTTPS 端口",prefs.getString("port","8443"));
+        port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        add(new TextView(this),"本次运行日志",16);
+        button("查看日志",v->new AlertDialog.Builder(this).setMessage(Share.log).setPositiveButton("关闭",null).show());
+        savePaths();
+    }
+    void savePaths() {
+        prefs.edit().putString("dir",dir).putString("quick",drop).apply();
+        root.setText("共享目录　"+(dir.isEmpty()?"未开放":dir));
+        quick.setText("快传位置　"+(drop.isEmpty()?"应用私有目录，卸载前请另存":drop));
+    }
+    boolean permission() {
+        if(Environment.isExternalStorageManager())return true;
+        new AlertDialog.Builder(this).setTitle("需要访问本机文件")
+          .setMessage("直接读写所选文件夹需要系统的所有文件访问权限。该权限覆盖范围大于所选目录。仅使用默认快传区可跳过授权。授权后请重新选择目录。")
+          .setNegativeButton("取消",null)
+          .setPositiveButton("前往设置",(dialog,which)->{
+              try {startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+getPackageName())));}
+              catch(Exception ex){message("请在系统设置中授予所有文件访问权限");}
+          }).show();
+        return false;
+    }
+    void pick(int code) {
+        if(permission())startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),code);
+    }
+    @Override protected void onActivityResult(int code,int result,Intent data) {
+        super.onActivityResult(code,result,data);
+        if(result!=RESULT_OK||data==null||Share.running)return;
+        try {
+            Uri uri=data.getData();
+            if(!"com.android.externalstorage.documents".equals(uri.getAuthority()))throw new Exception();
+            String[] parts=DocumentsContract.getTreeDocumentId(uri).split(":",2);
+            if(parts.length!=2||parts[1].isEmpty()||!parts[0].matches("[A-Za-z0-9-]+"))throw new Exception();
+            File base=parts[0].equalsIgnoreCase("primary")?Environment.getExternalStorageDirectory():new File("/storage",parts[0]);
+            File f=new File(base,parts[1]).getCanonicalFile();
+            if(!f.getPath().startsWith(base.getCanonicalPath()+"/")||!f.isDirectory()||!f.canRead())throw new Exception();
+            if(code==1)dir=f.getPath();
+            if(code==2)drop=new File(f,"TofoDrop").getPath();
+            savePaths();
+        }catch(Exception e){message("请选择本机存储中可读的子目录，暂不支持云盘。");}
+    }
+    void startNode() {
+        if((!dir.isEmpty()||!drop.isEmpty())&&!permission())return;
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},4);
+        String bind=network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0";
+        prefs.edit().putString("bind",bind).putString("port",port.getText().toString().trim())
+            .putString("name",name.getText().toString().trim()).putString("alias",alias.getText().toString().trim())
+            .putBoolean("ro",ro.isChecked()).apply();
+        startForegroundService(new Intent(this,Share.class).putExtra("ips",String.join(",",ips)));
+    }
+    final Runnable tick=new Runnable(){public void run(){
+        state.setText(Share.status);
+        for(View v:controls)v.setEnabled(!Share.running);
+        start.setEnabled(!Share.running);
+        open.setEnabled(!Share.local.isEmpty());
+        stop.setEnabled(Share.running);
+        timer.postDelayed(this,600);
+    }};
+    @Override public void onResume(){super.onResume();addresses();tick.run();}
+    @Override public void onPause(){timer.removeCallbacks(tick);super.onPause();}
+}
