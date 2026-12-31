@@ -61,7 +61,10 @@ export async function api<T = unknown>(
           body: body instanceof File ? body : JSON.stringify(body),
         },
   );
-  if (!res.ok) throw Error((await res.text()).trim() || "请求未完成");
+  if (!res.ok)
+    throw Object.assign(new Error((await res.text()).trim() || "请求未完成"), {
+      status: res.status,
+    });
   return (await res.json()) as T;
 }
 export function size(n: number) {

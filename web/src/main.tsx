@@ -175,7 +175,10 @@ function Workspace({
         let i: Info | null = null;
         try {
           i = await api<Info>("info", { node: id });
-        } catch {}
+        } catch (e) {
+          if (live && (e as { status?: number }).status === 403)
+            list((old) => ({ ...old, [id]: [] }));
+        }
         if (live) status((prev) => ({ ...prev, [id]: i }));
       });
     poll();
@@ -211,6 +214,11 @@ function Workspace({
             errors((old) => ({ ...old, [id]: "" }));
           }
         } catch (e) {
+          if (live && quick && (e as { status?: number }).status === 502) {
+            // Preserve visible rows if the source went offline before the availability poll.
+            status((old) => ({ ...old, [id]: null }));
+            return;
+          }
           if (live) list((old) => ({ ...old, [id]: [] }));
           if (live) errors((old) => ({ ...old, [id]: String(e) }));
         }

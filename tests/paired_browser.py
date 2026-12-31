@@ -1,0 +1,48 @@
+from network import Node
+from playwright.sync_api import sync_playwright
+from PIL import Image
+import subprocess,tempfile,os
+with tempfile.TemporaryDirectory() as d:
+    a=Node(d,'Windows')
+    b=Node(d,'Android')
+    try:
+        a.pair(b)
+        Image.new('RGB',(300,200),'orange').save(b.root/'日落 1.png')
+        subprocess.run(['ffmpeg','-loglevel','error','-f','lavfi','-i','testsrc2=size=320x180:rate=15','-t','17','-c:v','libvpx','-threads','2',str(b.root/'短片.webm')],check=True)
+        b.api('publish', {},path='日落 1.png')
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(executable_path=os.getenv("CHROMIUM","/usr/bin/chromium"),args=['--no-sandbox'])
+            p=browser.new_page(viewport={'width':1240,'height':750})
+            p.set_default_timeout(5000)
+            p.on('pageerror',lambda e: print(e))
+            p.goto(a.url)
+            def click(t):p.get_by_text(t,exact=True).first.click()
+            click('日落 1.png')
+            p.locator('.lightbox img').wait_for()
+            p.wait_for_timeout(300)
+            assert p.locator('.lightbox img').evaluate('img=>img.naturalWidth===300')
+            p.keyboard.press('Escape')
+            p.get_by_title('更多操作').click()
+            click('复制到设备…')
+            click('开始复制')
+            p.get_by_text('已完成',exact=True).first.wait_for()
+            assert (a.root/'日落 1.png').read_bytes()==(b.root/'日落 1.png').read_bytes()
+            click('相册')
+            p.locator('.tiles .entry').nth(1).wait_for()
+            click('影音')
+            click('短片.webm')
+            p.locator('video').wait_for()
+            p.wait_for_timeout(500)
+            assert p.locator('video').evaluate('v=>v.currentTime>0')
+            p.locator('video').evaluate('v=>v.currentTime=12')
+            p.wait_for_timeout(600)
+            assert p.locator('video').evaluate('v=>v.currentTime>12')
+            p.keyboard.press('Escape')
+            click('快传区')
+            p.locator('.entry').first.wait_for()
+            b.stop()
+            p.get_by_text('来源离线',exact=False).first.wait_for(timeout=14000)
+            print('Paired browser: remote photo, save reference, identical names, video play/seek, offline indicator passed')
+            browser.close()
+    finally:
+        a.stop();b.stop()
