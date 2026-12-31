@@ -1187,15 +1187,24 @@ function App() {
   const [s, set] = useState<State>(),
     [secret, enter] = useState(""),
     [ready, done] = useState(false);
+  const latest = useRef(0);
   const refresh = async () => {
+    const current = ++latest.current;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 4000);
     try {
-      const next = state.parse(await api("state"));
+      const next = state.parse(
+        await api("state", {}, undefined, controller.signal),
+      );
+      if (current !== latest.current) return;
       set((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     } catch (e) {
+      if (current !== latest.current) return;
       if ((e as { status?: number }).status === 401) set(undefined);
-      else toast("服务暂时无响应，正在重连。若服务已重启，请重新打开工作区。");
+      else toast("服务暂时无响应，正在重连…");
     } finally {
-      done(true);
+      clearTimeout(timeout);
+      if (current === latest.current) done(true);
     }
   };
   async function login(Secret: string) {
@@ -1212,7 +1221,7 @@ function App() {
     else refresh();
   }, []);
   useEffect(() => {
-    if (s) {
+    if (s || location.hostname === "127.0.0.1") {
       const poll = () => {
         if (!document.hidden) refresh();
       };
@@ -1228,10 +1237,12 @@ function App() {
     <>
       {s ? (
         <Workspace
+          key={s.Instance}
           s={s}
           refresh={refresh}
           logout={async () => {
             await api("logout", {}, {});
+            latest.current++;
             set(undefined);
           }}
         />

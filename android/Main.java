@@ -16,7 +16,8 @@ public class Main extends Activity {
     TextView state, quick;
     Folders folders;
     Button start, open, stop;
-    EditText name, port;
+    EditText name, port,admin;
+    PowerAccess power;
     CheckBox keep;
     Spinner network;
     SharedPreferences prefs;
@@ -83,16 +84,23 @@ public class Main extends Activity {
         open=button("打开工作区 · 配对与二维码",v->{
             if(!Share.local.isEmpty())startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Share.local)).addCategory(Intent.CATEGORY_BROWSABLE));
         });
-        stop=button("停止共享",v->stopService(new Intent(this,Share.class)));
+        stop=button("停止共享",v->{
+            prefs.edit().putBoolean("wanted",false).commit();
+            stopService(new Intent(this,Share.class));
+        });
         button("复制局域网地址",v->{
             if(Share.lan.isEmpty())return;
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Tofo",Share.lan));
             message("地址已复制");
         });
         keep=add(new CheckBox(this),"熄屏时保持连接（增加耗电）",16);
-        keep.setChecked(prefs.getBoolean("keep",false));
+        keep.setChecked(prefs.getBoolean("keep",true));
         controls.add(keep);
-        add(new TextView(this),"停止服务后可调整设置。若熄屏断线，可在应用信息中检查电池限制。",14);
+        CheckBox boot=add(new CheckBox(this),"开机解锁后恢复上次共享",16);
+        boot.setChecked(prefs.getBoolean("boot",false));
+        boot.setOnCheckedChangeListener((b,checked)->prefs.edit().putBoolean("boot",checked).apply());
+        power=new PowerAccess(this);
+        add(new TextView(this),"一加等机型若熄屏断线，请在应用信息中允许后台活动，检查自启动和电池限制。",14);
         button("系统应用信息",v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
         name=field("设备名称",prefs.getString("name",Build.MODEL));
         folders=new Folders(this);
@@ -105,6 +113,8 @@ public class Main extends Activity {
         controls.add(network);
         port=field("局域网 HTTPS 端口",prefs.getString("port","8443"));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        admin=field("本机管理端口 · 仅限本机",prefs.getString("admin","8444"));
+        admin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         add(new TextView(this),"最近运行日志",16);
         button("查看日志",v->new AlertDialog.Builder(this).setMessage(prefs.getString("events","暂无日志")).setPositiveButton("关闭",null).show());
         savePaths();
@@ -145,14 +155,20 @@ public class Main extends Activity {
         }catch(Exception e){message("请选择本机存储中可读的子目录，暂不支持云盘。");}
     }
     void startNode() {
+        try {
+            int p=Integer.parseInt(port.getText().toString()),a=Integer.parseInt(admin.getText().toString());
+            if(a<1||p<1||a>65535||p>65535||a==p)throw new NumberFormatException();
+        }catch(NumberFormatException e){message("请输入两个不同的端口（1–65535）");return;}
         if((folders.needsStorage()||!drop.isEmpty())&&!permission())return;
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},4);
         String bind=network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0";
         prefs.edit().putString("bind",bind).putString("port",port.getText().toString().trim())
             .putString("name",name.getText().toString().trim())
-            .putBoolean("keep",keep.isChecked()).apply();
-        startForegroundService(new Intent(this,Share.class));
+            .putString("admin",admin.getText().toString()).putBoolean("wanted",true)
+            .putBoolean("keep",keep.isChecked()).commit();
+        try{startForegroundService(new Intent(this,Share.class));}
+        catch(RuntimeException e){prefs.edit().putBoolean("wanted",false).apply();message("系统不允许启动共享，请检查权限");}
     }
     final Runnable tick=new Runnable(){public void run(){
         state.setText(Share.status+Share.diagnostics());
@@ -163,6 +179,7 @@ public class Main extends Activity {
         stop.setEnabled(Share.running);
         timer.postDelayed(this,600);
     }};
-    @Override public void onResume(){super.onResume();addresses();tick.run();}
+    @Override public void onResume(){super.onResume();power.update();addresses();tick.run();}
+    @Override public void onDestroy(){power.close();super.onDestroy();}
     @Override public void onPause(){timer.removeCallbacks(tick);super.onPause();}
 }

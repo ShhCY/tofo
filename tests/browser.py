@@ -1,6 +1,6 @@
 """Offline Chromium smoke tests. Requires ffmpeg, Pillow, reportlab and Playwright."""
 from network import Node
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 from reportlab.pdfgen import canvas
 from PIL import Image
 from pathlib import Path
@@ -35,7 +35,7 @@ def check(node):
         assert p.locator('h1').inner_text()=='文件'
         shot('home')
         p.locator('aside .node').first.click()
-        assert p.locator('h1').inner_text()=='设备概览'
+        expect(p.locator('h1')).to_have_text('设备概览')
         click('浏览文件')
         p.locator('.row .entry').first.wait_for()
         p.locator('aside').get_by_title('添加设备').click()

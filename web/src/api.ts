@@ -8,6 +8,7 @@ const peer = z.object({
   Addr: z.string(),
 });
 export const state = z.object({
+  Instance: z.string().optional(),
   Me: peer,
   Owner: z.boolean(),
   Peers: z.record(z.string(), peer).default({}),

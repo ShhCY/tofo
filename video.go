@@ -32,6 +32,7 @@ type videoCache struct {
 	data map[thumbKey]videoInfo
 }
 
+var frameRequests = make(chan string)
 var frames sync.Map
 var thumbnails = make(chan struct{}, 2)
 var encoders = make(chan struct{}, 2)
@@ -54,7 +55,11 @@ func nativeFrame(ctx context.Context, file string) videoInfo {
 	ch := make(chan videoInfo, 1)
 	frames.Store(id, ch)
 	defer frames.Delete(id)
-	fmt.Println("THUMB " + id + " " + base64.StdEncoding.EncodeToString([]byte(file)))
+	select {
+	case frameRequests <- "THUMB " + id + " " + base64.StdEncoding.EncodeToString([]byte(file)):
+	case <-ctx.Done():
+		return videoInfo{}
+	}
 	select {
 	case result := <-ch:
 		return result

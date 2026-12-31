@@ -26,8 +26,8 @@ func (n *node) discover(bind, port string) {
 	addr, _ := net.ResolveUDPAddr("udp4", group)
 	// Sending does not require a working receiver (some mobile networks
 	// disable multicast membership until the first Wi-Fi connection).
-	go func() {
-		for {
+	n.jobs.Go(func() {
+		for n.ctx.Err() == nil {
 			if runtime.GOOS == "windows" && bind == "0.0.0.0" {
 				var ips []string
 				for _, ip := range addresses() {
@@ -55,16 +55,25 @@ func (n *node) discover(bind, port string) {
 					}
 				}
 			}
-			time.Sleep(12 * time.Second)
+			select {
+			case <-n.ctx.Done():
+				return
+			case <-time.After(12 * time.Second):
+			}
 		}
-	}()
+	})
 	var buf [128]byte
 	recent := map[string]time.Time{}
 	pending := make(chan struct{}, 3)
 	var conn *net.UDPConn
 	var membership string
 	var warned bool
-	for {
+	defer func() {
+		if conn != nil {
+			conn.Close()
+		}
+	}()
+	for n.ctx.Err() == nil {
 		n.mu.Lock()
 		network := strings.Join(n.urls, ",")
 		n.mu.Unlock()
@@ -79,13 +88,17 @@ func (n *node) discover(bind, port string) {
 					fmt.Println("自动发现暂不可用，将自动重试")
 					warned = true
 				}
-				time.Sleep(12 * time.Second)
+				select {
+				case <-n.ctx.Done():
+					return
+				case <-time.After(12 * time.Second):
+				}
 				continue
 			}
 			warned = false
 			membership = network
 		}
-		conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		conn.SetReadDeadline(time.Now().Add(time.Second))
 		size, src, err := conn.ReadFromUDP(buf[:])
 		if err != nil {
 			if !errors.Is(err, os.ErrDeadlineExceeded) {
@@ -132,13 +145,17 @@ func (n *node) discover(bind, port string) {
 		select {
 		case pending <- struct{}{}:
 			recent[peerID] = now
-			go func(id, url string) { defer func() { <-pending }(); n.reconnect(id, url) }(peerID, candidate)
+			n.jobs.Go(func() { defer func() { <-pending }(); n.reconnect(peerID, candidate) })
 		default:
 		}
 	}
 }
 func (n *node) confirmed(p peer) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	base := n.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(base, 3*time.Second)
 	defer cancel()
 	req, e := http.NewRequestWithContext(ctx, "GET", p.Addr+"/api/info", nil)
 	if e != nil {
@@ -164,7 +181,7 @@ func (n *node) reconnect(id, candidate string) bool {
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.cfg.Peers[id] != old {
+	if n.cfg.Peers[id] != old || (n.ctx != nil && n.ctx.Err() != nil) {
 		return false
 	}
 	n.cfg.Peers[id] = proposed

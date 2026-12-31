@@ -83,7 +83,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request, op, caller strin
 			bad(w, "目标目录不可写")
 			return true
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(n.ctx)
 		t := &task{ID: token(), Name: target, operator: caller, cancel: cancel, Status: "准备中", Created: time.Now().UnixMilli()}
 		n.mu.Lock()
 		active := 0
@@ -102,7 +102,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request, op, caller strin
 		}
 		n.tasks[t.ID] = t
 		n.mu.Unlock()
-		go func() {
+		n.jobs.Go(func() {
 			defer cancel()
 			e := n.run(ctx, t, source, q.Get("ticket"))
 			n.mu.Lock()
@@ -115,7 +115,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request, op, caller strin
 			default:
 				t.Status = e.Error()
 			}
-		}()
+		})
 		reply(w, t.ID)
 	default:
 		return false

@@ -25,7 +25,7 @@ output.parent.mkdir(parents=True, exist_ok=True)
 with ZipFile(archive) as tools, ZipFile(output, 'w', compression=ZIP_DEFLATED, compresslevel=6) as package:
     package.write(root/'release/Tofo.exe', 'Tofo.exe')
     package.write(root/'README.md','README.md')
-    package.write(root/'docs/Release-0.3.0.md', 'docs/Release-0.3.0.md')
+    package.write(root/'docs/Release-0.3.1.md', 'docs/Release-0.3.1.md')
     package.write(notices,'Third-Party-Notices.txt')
     package.writestr('media/SOURCE.txt', source)
     for component in ('bin/ffmpeg.exe', 'bin/ffprobe.exe', 'LICENSE', 'README.txt'):

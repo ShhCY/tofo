@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -38,9 +39,9 @@ func get(h win.HWND) string {
 }
 
 type config struct {
-	Mounts                              []mountSpec
-	Name, Dir, Quick, Port, Alias, Bind string
-	ReadOnly                            bool
+	Mounts                                         []mountSpec
+	Name, Dir, Quick, Port, Alias, Bind, LocalPort string
+	ReadOnly                                       bool
 }
 type notice struct {
 	cmd  *exec.Cmd
@@ -66,9 +67,9 @@ func launch() {
 	dir := filepath.Join(home, "Tofo")
 	settings := filepath.Join(dir, "client.json")
 	name, _ := os.Hostname()
-	cfg := config{Name: name, Port: "8443", Alias: "共享文件", Bind: "0.0.0.0"}
+	cfg := config{Name: name, Port: "8443", LocalPort: "8444", Alias: "共享文件", Bind: "0.0.0.0"}
 	readJSON(settings, &cfg)
-	var window, device, root, drop, alias, port, bind, ro, start, stop, open, lan, state, heading win.HWND
+	var window, device, root, drop, alias, port, admin, bind, ro, start, stop, open, lan, state, heading win.HWND
 	var controls []win.HWND
 	var child *exec.Cmd
 	var input io.WriteCloser
@@ -139,7 +140,13 @@ func launch() {
 			return
 		}
 		capture()
-		cfg = config{Name: get(device), Quick: get(drop), Port: get(port), Bind: get(bind), Mounts: []mountSpec{}}
+		cfg = config{Name: get(device), Quick: get(drop), Port: get(port), LocalPort: get(admin), Bind: get(bind), Mounts: []mountSpec{}}
+		p, _ := strconv.Atoi(cfg.Port)
+		a, _ := strconv.Atoi(cfg.LocalPort)
+		if p < 1 || p > 65535 || a < 1 || a > 65535 || p == a {
+			alert("请输入两个不同的端口（1–65535）")
+			return
+		}
 		for _, item := range entries {
 			if item.Dir == "" {
 				continue
@@ -163,7 +170,7 @@ func launch() {
 			return
 		}
 		raw, _ := json.Marshal(cfg.Mounts)
-		args := []string{"-watch", "-name", cfg.Name, "-mounts", string(raw), "-quick", cfg.Quick, "-bind", cfg.Bind, "-port", cfg.Port}
+		args := []string{"-watch", "-name", cfg.Name, "-mounts", string(raw), "-quick", cfg.Quick, "-bind", cfg.Bind, "-port", cfg.Port, "-local-port", cfg.LocalPort}
 		cmd := exec.Command(exe, args...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		out, e := cmd.StdoutPipe()
@@ -364,9 +371,9 @@ func launch() {
 	win.SendMessage(lan, win.EM_SETREADONLY, 1, 0)
 	btn("复制", 468, 118, 95, 6)
 	device = field("设备名称", cfg.Name, 24, 176, 196)
-	port = field("端口", cfg.Port, 336, 176, 137)
+	port = field("局域网端口", cfg.Port, 336, 176, 137)
 	bind = field("监听地址", cfg.Bind, 24, 221, 196)
-	label("0.0.0.0 表示全部局域网接口", 336, 225, 240)
+	admin = field("本机端口", cfg.LocalPort, 336, 221, 137)
 	position = label("", 24, 270, 155)
 	prev := btn("上一项", 184, 261, 80, 10)
 	next := btn("下一项", 272, 261, 80, 11)
@@ -385,7 +392,7 @@ func launch() {
 	label("启动时保存所有配置。运行时关闭窗口将收起到托盘。", 24, 538, 555)
 	btn("查看日志", 24, 586, 120, 7)
 	btn("停止并退出", 420, 586, 143, 8)
-	controls = []win.HWND{device, port, root, alias, drop, bind, ro, pick, clear, quickPick, prev, next, addRoot, disabled, skip, exclude}
+	controls = []win.HWND{device, port, admin, root, alias, drop, bind, ro, pick, clear, quickPick, prev, next, addRoot, disabled, skip, exclude}
 	render()
 	tray = win.NOTIFYICONDATA{HWnd: window, UID: 1, UFlags: win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP, UCallbackMessage: trayEvent, HIcon: icon}
 	tray.CbSize = uint32(unsafe.Sizeof(tray))

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -50,22 +49,25 @@ type identity struct {
 	Peers map[string]peer
 }
 type node struct {
-	probeAddr          string
-	lastRequest        atomic.Int64
-	videos             videoCache
-	clients            map[string]*http.Client
-	mu                 sync.Mutex
-	me                 peer
-	cert               tls.Certificate
-	cfg                identity
-	home, owner, guest string
-	sessions           map[string]session
-	invites            map[string]time.Time
-	pending            map[string]request
-	store              *disk
-	tasks              map[string]*task
-	tickets            map[string]ticket
-	urls               []string
+	ctx                   context.Context
+	jobs                  sync.WaitGroup
+	instance, sessionFile string
+	probeAddr             string
+	lastRequest           atomic.Int64
+	videos                videoCache
+	clients               map[string]*http.Client
+	mu                    sync.Mutex
+	me                    peer
+	cert                  tls.Certificate
+	cfg                   identity
+	home, owner, guest    string
+	sessions              map[string]session
+	invites               map[string]time.Time
+	pending               map[string]request
+	store                 *disk
+	tasks                 map[string]*task
+	tickets               map[string]ticket
+	urls                  []string
 }
 type session struct {
 	owner  bool
@@ -77,7 +79,7 @@ func match(a, b string) bool         { return a != "" && subtle.ConstantTimeComp
 func fingerprint(cert []byte) string { h := sha256.Sum256(cert); return hex.EncodeToString(h[:]) }
 func must(e error) {
 	if e != nil {
-		log.Fatal(e)
+		panic(e)
 	}
 }
 func writeAtomic(file string, b []byte) error {
@@ -147,16 +149,6 @@ func addresses() []net.IP {
 	return append(ips, net.IPv4(127, 0, 0, 1))
 }
 func main() {
-	if runtime.GOOS == "android" {
-		parent := os.Getppid()
-		go func() {
-			for range time.Tick(time.Second) {
-				if parent <= 1 || os.Getppid() != parent {
-					os.Exit(0)
-				}
-			}
-		}()
-	}
 	base, _ := os.UserConfigDir()
 	home := flag.String("home", filepath.Join(base, "Tofo"), "私有配置目录")
 	name := flag.String("name", "", "设备名称")
@@ -165,6 +157,7 @@ func main() {
 	alias := flag.String("alias", "共享文件", "共享名称")
 	quick := flag.String("quick", "", "快传目录")
 	ro := flag.Bool("ro", false, "共享目录只读")
+	localPort := flag.Int("local-port", 8444, "本机管理端口")
 	port := flag.Int("port", 8443, "局域网端口")
 	bind := flag.String("bind", "0.0.0.0", "监听地址")
 	extra := flag.String("ips", "", "平台提供的网络地址")
@@ -177,62 +170,18 @@ func main() {
 		launch()
 		return
 	}
-	if *name == "" {
-		*name, _ = os.Hostname()
+	if *port == 0 && *localPort == 8444 {
+		*localPort = 0
 	}
-	if !component(*alias) || strings.HasPrefix(*alias, "@") {
-		log.Fatal("目录别名无效")
+	e, err := startEngine(options{Home: *home, Name: *name, Mounts: *mounts, Dir: *root, Alias: *alias, Quick: *quick, ReadOnly: *ro, Port: *port, LocalPort: *localPort, Bind: *bind, IPs: *extra})
+	if err != nil {
+		log.Fatal(err)
 	}
-	must(os.MkdirAll(*home, 0700))
-	if *quick == "" {
-		*quick = filepath.Join(*home, "Drop")
+	info := e.info()
+	fmt.Printf("LOCAL %s\nLAN %s\nREAD %s\nID %s\n", info.Local, info.LAN, info.Read, e.n.me.ID)
+	if err := <-e.failed; err != nil {
+		log.Fatal(err)
 	}
-	ips := addresses()
-	if *extra != "" {
-		ips = nil
-		for _, a := range strings.Split(*extra, ",") {
-			if ip := net.ParseIP(a); lan(ip) && !ip.IsLoopback() {
-				ips = append(ips, ip)
-			}
-		}
-		ips = append(ips, net.IPv4(127, 0, 0, 1))
-	}
-	cert := certificate(filepath.Join(*home, "identity.pem"), ips)
-	n := &node{home: *home, cert: cert, store: mountDisks(openDisk(*root, *alias, *quick, *ro, *home), *mounts, *quick, *home), owner: token(), guest: token()[:16], sessions: map[string]session{}, invites: map[string]time.Time{}, pending: map[string]request{}, tasks: map[string]*task{}, tickets: map[string]ticket{}}
-	n.cfg = identity{"我的设备", map[string]peer{}}
-	readJSON(filepath.Join(n.home, "group.json"), &n.cfg)
-	n.me = peer{fingerprint(cert.Certificate[0]), *name, "", "write", runtime.GOOS == "android"}
-	ln, e := net.Listen("tcp4", net.JoinHostPort(*bind, fmt.Sprint(*port)))
-	must(e)
-	portstr := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
-	n.probeAddr = "https://" + net.JoinHostPort(*bind, portstr)
-	if *bind == "0.0.0.0" {
-		n.probeAddr = "https://127.0.0.1:" + portstr
-	}
-	for _, ip := range ips {
-		if *bind == "0.0.0.0" || ip.String() == *bind {
-			n.urls = append(n.urls, "https://"+net.JoinHostPort(ip.String(), portstr))
-		}
-	}
-	if len(n.urls) > 1 && strings.HasPrefix(n.urls[len(n.urls)-1], "https://127.") {
-		n.urls = n.urls[:len(n.urls)-1]
-	}
-	if len(n.urls) == 0 {
-		log.Fatal("请选择本机局域网地址")
-	}
-	local, e := net.Listen("tcp4", "127.0.0.1:0")
-	must(e)
-	fmt.Printf("LOCAL http://%s/#owner=%s\nLAN %s\nREAD %s\nID %s\n", local.Addr(), n.owner, strings.Join(n.urls, ","), n.guest, n.me.ID)
-	if runtime.GOOS == "android" {
-		go n.watchNetwork(*bind, portstr)
-	}
-	go func() {
-		s := http.Server{Handler: n.route(local.Addr().String()), ReadHeaderTimeout: 8 * time.Second}
-		must(s.Serve(local))
-	}()
-	go n.discover(*bind, portstr)
-	srv := http.Server{Handler: n.route(""), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequestClientCert}, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
-	must(srv.ServeTLS(ln, "", ""))
 }
 func (n *node) route(local string) http.Handler {
 	sub, _ := fs.Sub(assets, "web/dist")
@@ -321,6 +270,9 @@ func (n *node) route(local string) http.Handler {
 				}
 			}
 			n.sessions[key] = session{own, time.Now().Add(12 * time.Hour)}
+			if own {
+				n.rememberOwners()
+			}
 			n.mu.Unlock()
 			http.SetCookie(w, &http.Cookie{Name: cookie(local), Value: key, Path: "/", HttpOnly: true, Secure: local == "", SameSite: http.SameSiteStrictMode})
 			reply(w, true)
@@ -342,14 +294,21 @@ func (n *node) route(local string) http.Handler {
 			access = p.Access
 		} else {
 			c, e := r.Cookie(cookie(local))
-			if e != nil {
+			if e != nil || len(c.Value) != 40 {
 				http.Error(w, "请登录", 401)
 				return
 			}
 			n.mu.Lock()
 			s := n.sessions[c.Value]
+			if local != "" && s.expiry.IsZero() {
+				s = n.sessions["sha256:"+fingerprint([]byte(c.Value))]
+			}
 			if op == "logout" && post {
 				delete(n.sessions, c.Value)
+				if local != "" && s.owner {
+					delete(n.sessions, "sha256:"+fingerprint([]byte(c.Value)))
+					n.rememberOwners()
+				}
 			}
 			n.mu.Unlock()
 			if time.Now().After(s.expiry) {
@@ -458,7 +417,7 @@ func (n *node) info(access string) any {
 func (n *node) state(w http.ResponseWriter, own bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	v := map[string]any{"Owner": own, "Me": n.me}
+	v := map[string]any{"Owner": own, "Me": n.me, "Instance": n.instance}
 	if own {
 		for k, p := range n.pending {
 			if time.Now().After(p.Until) {
@@ -541,19 +500,6 @@ func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) {
 	io.Copy(w, res.Body)
 }
 
-// The Android service supplies local interface changes through the private pipe.
-// Keep the same listener and browser session across temporary network loss.
-func (n *node) watchNetwork(bind, port string) {
-	scan := bufio.NewScanner(os.Stdin)
-	scan.Buffer(make([]byte, 4096), 2<<20)
-	for scan.Scan() {
-		if strings.HasPrefix(scan.Text(), "FRAME ") {
-			acceptFrame(scan.Text())
-			continue
-		}
-		n.updateAddresses(scan.Text(), bind, port)
-	}
-}
 func (n *node) updateAddresses(line, bind, port string) {
 	urls := []string{}
 	for _, addr := range strings.Split(line, ",") {
@@ -575,5 +521,7 @@ func (n *node) updateAddresses(line, bind, port string) {
 		client.CloseIdleConnections()
 	}
 	n.mu.Unlock()
-	fmt.Println("LAN " + strings.Join(urls, ","))
+	if runtime.GOOS == "windows" {
+		fmt.Println("LAN " + strings.Join(urls, ","))
+	}
 }

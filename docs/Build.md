@@ -20,6 +20,7 @@ python3 tests/shares_browser.py ./release/tofo
 python3 tests/video.py ./release/tofo
 python3 tests/browser.py ./release/tofo
 python3 tests/paired_browser.py ./release/tofo
+python3 tests/local_restart.py ./release/tofo
 python3 tests/reconnect.py ./release/tofo
 python3 tests/performance.py ./release/tofo
 ```
@@ -43,14 +44,15 @@ bash windows/build.sh
 运行时从 Tofo.exe 同级的 media 子目录加载 ffmpeg.exe 与 ffprobe.exe。只构建单个 EXE 时可以直接播放浏览器能解码的格式。完整包另需 Python 3.11+、包含 hls.js 等依赖声明的第三方许可清单，以及 [Gyan Windows FFmpeg 9.1 essentials](https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip)。打包脚本检查存档 SHA-256 并保留原版许可证及构建说明。
 
 ```sh
-python3 windows/package.py /path/to/ffmpeg-9.1-essentials_build.zip /path/to/Third-Party-Notices.txt release/Tofo-0.3.0-Windows-x64.zip
+python3 windows/package.py /path/to/ffmpeg-9.1-essentials_build.zip /path/to/Third-Party-Notices.txt release/Tofo-0.3.1-Windows-x64.zip
 ```
 
 ## Android ARM64
 
-使用 Android SDK Platform 35、Build Tools 35、JDK、zip 与自己的签名密钥。脚本也支持通过 ECJ 指定 Eclipse 编译器 JAR。构建时通过环境变量 STORE_PASS 安全提供口令，请勿提交密钥或凭据。
+使用 Linux x64、Android SDK Platform 35、Build Tools 35、NDK r28c、JDK、curl、unzip、zip 与自己的签名密钥。构建脚本从 Maven Central 取 Shizuku 13.1.5 依赖并校验 SHA-256，可设置 SHIZUKU_DIR 指向已下载的四个 AAR 文件所在目录。脚本也支持通过 ECJ 指定 Eclipse 编译器 JAR。构建时通过环境变量 STORE_PASS 安全提供口令，请勿提交密钥或凭据。
 
 ```sh
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 export ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
 export BUILD_TOOLS="$ANDROID_HOME/build-tools/35.0.0"
 export KEYSTORE="$HOME/.android/tofo.jks"
@@ -60,12 +62,15 @@ bash android/build.sh
 unset STORE_PASS
 ```
 
-产物为 release/Tofo-Android-arm64.apk。Android 适配层使用 Java Activity、系统目录选择器与前台服务，将独立 Go 进程打包在应用原生库目录。APK 使用测试签名，仅适合受控试用。更新签名不同的安装包前需备份应用私有数据。
+产物为 release/Tofo-Android-arm64.apk。Android 适配层使用 Java Activity、系统目录选择器与前台服务，通过 JNI 加载 Go c-shared 库。APK 使用测试签名，仅适合受控试用。更新签名不同的安装包前需备份应用私有数据。
+
+在 Linux 上可用 `bash tests/native.sh` 验证 JNI 入口。需要 Go、GCC、JDK 17+、JAVA_HOME 或 ANDROID_NDK_HOME、curl。脚本下载并校验测试用的 org.json 包，使用临时目录测试同进程重启与会话恢复。本机浏览器重启测试需要 TCP 8443 和 8444 空闲。
 
 ## 核心模块
 
 | 位置 | 用途 |
 | --- | --- |
+| engine.go、bridge.go | 服务生命周期、会话恢复和 Android JNI 接口 |
 | main.go | 设备证书、回环与局域网监听、会话、静态资源和受限代理 |
 | discovery.go | 组播地址提示和已配对身份复核 |
 | mounts.go | 多目录路由、只读与路径排除 |
