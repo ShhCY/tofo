@@ -1,3 +1,4 @@
+import { VideoPlayer } from "./Video";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -300,7 +301,7 @@ export default function Preview({
             </div>
           </>
         ) : k === "video" ? (
-          <video controls playsInline autoPlay onError={error} src={link(x)} />
+          <VideoPlayer x={x} />
         ) : k === "audio" ? (
           <audio controls autoPlay onError={error} src={link(x)} />
         ) : (

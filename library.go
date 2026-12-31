@@ -87,9 +87,12 @@ func (d *disk) browse(dir, kind, mode string, deep, fresh bool) (any, error) {
 		group := &folders[i]
 		group.Count++
 		group.Size += f.Size
+		if group.Cover == "" && kind == "media" && strings.HasPrefix(media[strings.ToLower(path.Ext(f.Name))], "video/") {
+			group.Cover = f.Path
+		}
 		if group.Count == 1 || f.Time > group.Time {
 			group.Time = f.Time
-			if kind == "photo" {
+			if kind == "photo" || kind == "media" && strings.HasPrefix(media[strings.ToLower(path.Ext(f.Name))], "video/") {
 				group.Cover = f.Path
 			}
 		}

@@ -1,3 +1,4 @@
+import { VideoPoster } from "./Video";
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter, useSearchParams } from "react-router-dom";
@@ -137,6 +138,7 @@ function Workspace({
     inside = category && params.has("folder"),
     flat = category && params.has("all"),
     folders = category && !inside && !flat;
+  const [mount, chooseMount] = useState("");
   const [adding, add] = useState(false),
     [limit, showMore] = useState(80);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -246,7 +248,7 @@ function Workspace({
     const fresh = manual.current;
     manual.current = false;
     const controllers = new Map<string, AbortController>();
-    async function read(id: string) {
+    async function read(id: string, retry = false) {
       if (
         !info[id] ||
         (!quick && !task && !info[id].Shared) ||
@@ -286,7 +288,11 @@ function Workspace({
         if (!live) return;
         if ((e as { status?: number }).status === 502) {
           errors((old) => ({ ...old, [id]: "连接中断，正在重试…" }));
-          status((old) => ({ ...old, [id]: null }));
+          if (retry) status((old) => ({ ...old, [id]: null }));
+          else
+            setTimeout(() => {
+              if (live) void read(id, true);
+            }, 1200);
           return;
         }
         list((old) => ({ ...old, [id]: [] }));
@@ -299,7 +305,7 @@ function Workspace({
       }
     }
     const poll = () => {
-      if (!document.hidden) sources.forEach(read);
+      if (!document.hidden) sources.forEach((id) => read(id));
     };
     poll();
     const t = task || quick ? setInterval(poll, task ? 2000 : 6000) : undefined;
@@ -315,7 +321,13 @@ function Workspace({
     list({});
     errors({});
   }, [key, group]);
-  const writable = !missing && sources.length === 1 && info[node]?.Writable,
+  function canWrite(id: string, value: string) {
+    const meta = info[id];
+    return meta?.Mounts?.length
+      ? meta.Mounts.some((m) => m.Writable && m.Alias === value.split("/")[0])
+      : meta?.Writable;
+  }
+  const writable = !missing && sources.length === 1 && canWrite(node, path),
     canUpload = quick ? s.Owner : files && writable;
   const loading = sources.some(
     (id) =>
@@ -405,7 +417,7 @@ function Workspace({
         );
         await api(
           "copy",
-          { node: copy, to: target, source: x.node, ticket },
+          { node: copy, to: join(mount, target), source: x.node, ticket },
           {},
         );
         go("task");
@@ -516,7 +528,7 @@ function Workspace({
           <LogOut />
           退出登录
         </button>
-        <small>Tofo · v0.2</small>
+        <small>Tofo · v0.3</small>
       </footer>
     </aside>
   );
@@ -683,7 +695,9 @@ function Workspace({
                       </button>
                     </span>
                   ))}
-                <small>{writable ? "读写" : "只读"}</small>
+                {(!info[node]?.Mounts?.length || path) && (
+                  <small>{writable ? "读写" : "只读"}</small>
+                )}
               </div>
             )}
             {offline.length > 0 && (
@@ -807,15 +821,19 @@ function Workspace({
                       title={device(x.node) + " / " + x.Path}
                     >
                       <span className="cover">
-                        <Cover />
-                        {x.Cover && (
-                          <img
-                            loading="lazy"
-                            decoding="async"
-                            alt=""
-                            onError={(e) => (e.currentTarget.hidden = true)}
-                            src={link({ ...x, Path: x.Cover }, "thumb")}
-                          />
+                        {!(page === "media" && x.Cover) && <Cover />}
+                        {x.Cover && page === "media" ? (
+                          <VideoPoster x={{ ...x, Path: x.Cover }} />
+                        ) : (
+                          x.Cover && (
+                            <img
+                              loading="lazy"
+                              decoding="async"
+                              alt=""
+                              onError={(e) => (e.currentTarget.hidden = true)}
+                              src={link({ ...x, Path: x.Cover }, "thumb")}
+                            />
+                          )
                         )}
                       </span>
                       <span className="min-w-0">
@@ -850,7 +868,9 @@ function Workspace({
                       className="entry"
                     >
                       <div className={"glyph " + kind(x)}>
-                        {kind(x) === "photo" && !trash && !off ? (
+                        {kind(x) === "video" && !trash && !task && !off ? (
+                          <VideoPoster x={x} />
+                        ) : kind(x) === "photo" && !trash && !off ? (
                           <img
                             loading="lazy"
                             src={link(x, "thumb")}
@@ -863,15 +883,19 @@ function Workspace({
                       <span className="min-w-0">
                         <b className="truncate block">{x.Name}</b>
                         <small>
-                          {off
-                            ? "来源离线"
-                            : quick
-                              ? x.Ref
-                                ? "引用"
-                                : "副本"
-                              : task
-                                ? x.Status
-                                : x.Original || (!files ? x.Path : "")}
+                          {x.Mount
+                            ? canWrite(x.node, x.Path)
+                              ? "可读写"
+                              : "只读"
+                            : off
+                              ? "来源离线"
+                              : quick
+                                ? x.Ref
+                                  ? "引用"
+                                  : "副本"
+                                : task
+                                  ? x.Status
+                                  : x.Original || (!files ? x.Path : "")}
                           <span className="mobile-meta">
                             {" "}
                             {device(x.node)} {!x.Dir && size(x.Size)}
@@ -885,13 +909,15 @@ function Workspace({
                     <span className="truncate">{device(x.node)}</span>
                     <span>{x.Dir ? "—" : size(x.Size)}</span>
                     <span>
-                      {x.Status ||
-                        new Date(x.Time).toLocaleString("zh-CN", {
-                          month: "2-digit",
-                          day: "2-digit",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
+                      {x.Mount
+                        ? "—"
+                        : x.Status ||
+                          new Date(x.Time).toLocaleString("zh-CN", {
+                            month: "2-digit",
+                            day: "2-digit",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
                     </span>
                     <div className="actions">
                       {!x.Dir && !off && !task && !trash && (
@@ -899,13 +925,19 @@ function Workspace({
                           <Download />
                         </a>
                       )}
-                      <button
-                        title="更多操作"
-                        disabled={off}
-                        onClick={() => more(x)}
-                      >
-                        <Ellipsis />
-                      </button>
+                      {x.Mount ? (
+                        <button title="打开目录" onClick={() => open(x)}>
+                          <ChevronRight />
+                        </button>
+                      ) : (
+                        <button
+                          title="更多操作"
+                          disabled={off}
+                          onClick={() => more(x)}
+                        >
+                          <Ellipsis />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -965,7 +997,16 @@ function Workspace({
             <>
               <label>
                 保存到
-                <select value={copy} onChange={(e) => dest(e.target.value)}>
+                <select
+                  value={copy}
+                  onChange={(e) => {
+                    dest(e.target.value);
+                    chooseMount(
+                      info[e.target.value]?.Mounts?.find((m) => m.Writable)
+                        ?.Alias || "",
+                    );
+                  }}
+                >
                   {allowed.map((id) => (
                     <option key={id} value={id}>
                       {device(id)}
@@ -973,6 +1014,19 @@ function Workspace({
                   ))}
                 </select>
               </label>
+              {!!info[copy]?.Mounts?.length && (
+                <label>
+                  共享目录
+                  <select
+                    value={mount}
+                    onChange={(e) => chooseMount(e.target.value)}
+                  >
+                    {info[copy]?.Mounts?.filter((m) => m.Writable).map((m) => (
+                      <option key={m.Alias}>{m.Alias}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
               <label>
                 目标路径（含文件名，相对共享目录）
                 <input
@@ -980,7 +1034,13 @@ function Workspace({
                   onChange={(e) => change(e.target.value)}
                 />
               </label>
-              <Button onClick={() => action("copy", item)}>
+              <Button
+                disabled={
+                  !allowed.includes(copy) ||
+                  (!!info[copy]?.Mounts?.length && !canWrite(copy, mount))
+                }
+                onClick={() => action("copy", item)}
+              >
                 <Check />
                 开始复制
               </Button>
@@ -1030,6 +1090,10 @@ function Workspace({
                             ? "副本-" + item.Name
                             : item.Name,
                         );
+                        chooseMount(
+                          info[allowed[0]]?.Mounts?.find((m) => m.Writable)
+                            ?.Alias || "",
+                        );
                         dest(allowed[0]);
                       }}
                     >
@@ -1062,7 +1126,7 @@ function Workspace({
                         </Button>
                       )
                     ))}
-                  {!quick && info[item.node]?.Writable && (
+                  {!quick && !item.Mount && canWrite(item.node, item.Path) && (
                     <>
                       <Button
                         variant="outline"

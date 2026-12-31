@@ -19,6 +19,12 @@ export const state = z.object({
 export type State = z.infer<typeof state>;
 export type Peer = z.infer<typeof peer>;
 export type Info = {
+  Mounts?: {
+    Alias: string;
+    Writable: boolean;
+    Indexed: boolean;
+    Capacity: number[];
+  }[];
   Shared: boolean;
   Writable: boolean;
   Alias: string;
@@ -26,6 +32,8 @@ export type Info = {
   Capacity: number[];
 };
 export type Item = {
+  Mount?: boolean;
+  ReadOnly?: boolean;
   Name: string;
   Path: string;
   Dir: boolean;
@@ -83,7 +91,7 @@ export function kind(x: Item) {
   const ext = x.Name.split(".").pop()?.toLowerCase() || "-";
   for (const [k, v] of Object.entries({
     photo: "png jpg jpeg webp gif bmp avif",
-    video: "mp4 webm m4v ogv mov",
+    video: "mp4 webm m4v ogv mov mkv avi",
     audio: "mp3 ogg wav flac m4a",
     text: "txt yaml yml css js ts json csv log xml html ini go py rs java",
     md: "md markdown",

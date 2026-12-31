@@ -58,7 +58,7 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request, op, caller strin
 			return true
 		}
 		n.store.mu.Lock()
-		f, _, e := n.store.open(p)
+		f, _, e := n.store.source(p)
 		n.store.mu.Unlock()
 		if e != nil {
 			bad(w, "文件不可用")
@@ -78,7 +78,8 @@ func (n *node) transfer(w http.ResponseWriter, r *http.Request, op, caller strin
 	case "copy":
 		target := q.Get("to")
 		source := q.Get("source")
-		if !valid(target) || n.store.root == nil || n.store.ro {
+		dst, rel := n.store.resolve(target)
+		if dst == nil || !valid(rel) || dst.root == nil || dst.ro || dst.forbidden(rel, true) {
 			bad(w, "目标目录不可写")
 			return true
 		}
@@ -142,7 +143,7 @@ func (n *node) redeem(key, caller string) (*os.File, item, error) {
 	}
 	n.store.mu.Lock()
 	defer n.store.mu.Unlock()
-	return n.store.open(tk.Path)
+	return n.store.source(tk.Path)
 }
 func (n *node) sendCopy(w http.ResponseWriter, r *http.Request, caller string) {
 	f, it, e := n.redeem(r.URL.Query().Get("ticket"), caller)
@@ -193,5 +194,6 @@ func (n *node) run(ctx context.Context, t *task, source, key string) error {
 	t.Size = size
 	t.Status = "复制中"
 	n.mu.Unlock()
-	return n.store.ingest(ctx, t.Name, false, src, size, checksum, func(count int64) { n.mu.Lock(); t.Done += count; n.mu.Unlock() })
+	dest, rel := n.store.resolve(t.Name)
+	return dest.ingest(ctx, rel, false, src, size, checksum, func(count int64) { n.mu.Lock(); t.Done += count; n.mu.Unlock() })
 }

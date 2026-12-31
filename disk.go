@@ -29,6 +29,8 @@ type item struct {
 	Dir        bool
 	Size, Time int64
 	Ref        bool
+	Mount      bool   `json:",omitempty"`
+	ReadOnly   bool   `json:",omitempty"`
 	Original   string `json:",omitempty"`
 }
 type share struct {
@@ -42,9 +44,12 @@ type catalog struct {
 	Trash map[string]share
 }
 type disk struct {
+	mounts                  []*disk
+	exclude                 []string
+	skipIndex               bool
 	index                   library
 	thumbs                  thumbCache
-	mu                      sync.Mutex
+	mu                      *sync.Mutex
 	root, quick             *os.Root
 	base, drop, alias, file string
 	ro                      bool
@@ -52,7 +57,7 @@ type disk struct {
 }
 
 func openDisk(dir, alias, quick string, ro bool, home string) *disk {
-	d := &disk{base: dir, alias: alias, drop: quick, ro: ro, file: filepath.Join(home, "library.json"), data: catalog{map[string]share{}, map[string]share{}}}
+	d := &disk{mu: &sync.Mutex{}, base: dir, alias: alias, drop: quick, ro: ro, file: filepath.Join(home, "library.json"), data: catalog{map[string]share{}, map[string]share{}}}
 	if dir != "" {
 		root, e := filepath.EvalSymlinks(dir)
 		must(e)
@@ -99,7 +104,7 @@ func (d *disk) stat(p string) (fs.FileInfo, error) {
 	if p == "." {
 		return d.root.Stat(".")
 	}
-	if !valid(p) {
+	if !valid(p) || d.forbidden(p, false) {
 		return nil, fs.ErrPermission
 	}
 	var st fs.FileInfo
@@ -118,7 +123,7 @@ func (d *disk) stat(p string) (fs.FileInfo, error) {
 	return st, nil
 }
 func (d *disk) available(p string) bool {
-	if !valid(p) {
+	if !valid(p) || d.forbidden(p, true) {
 		return false
 	}
 	s, e := d.stat(path.Dir(p))
@@ -168,6 +173,9 @@ func (d *disk) list(dir string, deep bool) ([]item, error) {
 				continue
 			}
 			p := path.Join(cur, name)
+			if d.forbidden(p, false) {
+				continue
+			}
 			st, e := parent.Lstat(name)
 			if e != nil || (!st.IsDir() && !st.Mode().IsRegular()) {
 				continue
@@ -195,14 +203,15 @@ func (d *disk) open(p string) (*os.File, item, error) {
 		root = d.quick
 		file = x.File
 		if it.Ref {
-			if d.base != x.Root {
+			m := d.byBase(x.Root)
+			if m == nil {
 				return nil, it, fs.ErrPermission
 			}
-			st, err := d.stat(file)
+			st, err := m.stat(file)
 			if err != nil || st.ModTime().UnixNano() != x.Modified || st.Size() != it.Size {
 				return nil, it, fs.ErrNotExist
 			}
-			root = d.root
+			root = m.root
 		} else if d.drop != x.Root {
 			return nil, it, fs.ErrNotExist
 		}
@@ -220,7 +229,7 @@ func (d *disk) open(p string) (*os.File, item, error) {
 }
 
 var media = map[string]string{
-	".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4", ".ogv": "video/ogg",
+	".mkv": "video/x-matroska", ".avi": "video/x-msvideo", ".tsvideo": "video/mp2t", ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".m4v": "video/mp4", ".ogv": "video/ogg",
 	".avif": "image/avif", ".webp": "image/webp", ".gif": "image/gif", ".bmp": "image/bmp", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 	".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".flac": "audio/flac",
 }
@@ -302,14 +311,19 @@ func (d *disk) serve(w http.ResponseWriter, r *http.Request, op string, writer b
 			rows := []item{}
 			if op == "quick" {
 				for _, x := range d.data.Drops {
-					if x.Item.Ref && x.Root == d.base || !x.Item.Ref && x.Root == d.drop {
+					m := d.byBase(x.Root)
+					if x.Item.Ref && m != nil && !m.forbidden(x.File, false) || !x.Item.Ref && x.Root == d.drop {
 						rows = append(rows, x.Item)
 					}
 				}
 			} else if writer && !d.ro {
 				for _, x := range d.data.Trash {
-					if x.Root == d.base {
-						rows = append(rows, x.Item)
+					if m := d.byBase(x.Root); m != nil && !m.ro && !m.forbidden(x.Item.Original, true) {
+						it := x.Item
+						if len(d.mounts) > 0 {
+							it.Original = m.alias + "/" + it.Original
+						}
+						rows = append(rows, it)
 					}
 				}
 			}
@@ -386,7 +400,7 @@ func (d *disk) change(op, p, to string) error {
 			return conflict
 		}
 	case "move":
-		if _, e := d.stat(p); e != nil || !valid(p) {
+		if _, e := d.stat(p); e != nil || !valid(p) || d.forbidden(p, true) {
 			return missing
 		}
 		if !d.available(to) || strings.HasPrefix(to, p+"/") {
@@ -397,7 +411,7 @@ func (d *disk) change(op, p, to string) error {
 		}
 	case "delete":
 		st, e := d.stat(p)
-		if e != nil || !valid(p) {
+		if e != nil || !valid(p) || d.forbidden(p, true) {
 			return missing
 		}
 		id := token()
@@ -419,7 +433,7 @@ func (d *disk) change(op, p, to string) error {
 		}
 	case "restore":
 		x, ok := d.data.Trash[p]
-		if !ok || x.Root != d.base {
+		if !ok || x.Root != d.base || d.forbidden(x.Item.Original, true) {
 			return missing
 		}
 		if to == "" {

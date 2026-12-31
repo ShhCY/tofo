@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -29,6 +30,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -48,6 +50,9 @@ type identity struct {
 	Peers map[string]peer
 }
 type node struct {
+	probeAddr          string
+	lastRequest        atomic.Int64
+	videos             videoCache
 	clients            map[string]*http.Client
 	mu                 sync.Mutex
 	me                 peer
@@ -155,6 +160,7 @@ func main() {
 	base, _ := os.UserConfigDir()
 	home := flag.String("home", filepath.Join(base, "Tofo"), "私有配置目录")
 	name := flag.String("name", "", "设备名称")
+	mounts := flag.String("mounts", "", "原生端共享目录列表")
 	root := flag.String("dir", "", "用户选择的目录")
 	alias := flag.String("alias", "共享文件", "共享名称")
 	quick := flag.String("quick", "", "快传目录")
@@ -192,13 +198,17 @@ func main() {
 		ips = append(ips, net.IPv4(127, 0, 0, 1))
 	}
 	cert := certificate(filepath.Join(*home, "identity.pem"), ips)
-	n := &node{home: *home, cert: cert, store: openDisk(*root, *alias, *quick, *ro, *home), owner: token(), guest: token()[:16], sessions: map[string]session{}, invites: map[string]time.Time{}, pending: map[string]request{}, tasks: map[string]*task{}, tickets: map[string]ticket{}}
+	n := &node{home: *home, cert: cert, store: mountDisks(openDisk(*root, *alias, *quick, *ro, *home), *mounts, *quick, *home), owner: token(), guest: token()[:16], sessions: map[string]session{}, invites: map[string]time.Time{}, pending: map[string]request{}, tasks: map[string]*task{}, tickets: map[string]ticket{}}
 	n.cfg = identity{"我的设备", map[string]peer{}}
 	readJSON(filepath.Join(n.home, "group.json"), &n.cfg)
 	n.me = peer{fingerprint(cert.Certificate[0]), *name, "", "write", runtime.GOOS == "android"}
 	ln, e := net.Listen("tcp4", net.JoinHostPort(*bind, fmt.Sprint(*port)))
 	must(e)
 	portstr := fmt.Sprint(ln.Addr().(*net.TCPAddr).Port)
+	n.probeAddr = "https://" + net.JoinHostPort(*bind, portstr)
+	if *bind == "0.0.0.0" {
+		n.probeAddr = "https://127.0.0.1:" + portstr
+	}
 	for _, ip := range ips {
 		if *bind == "0.0.0.0" || ip.String() == *bind {
 			n.urls = append(n.urls, "https://"+net.JoinHostPort(ip.String(), portstr))
@@ -220,6 +230,7 @@ func main() {
 		s := http.Server{Handler: n.route(local.Addr().String()), ReadHeaderTimeout: 8 * time.Second}
 		must(s.Serve(local))
 	}()
+	go n.discover(*bind, portstr)
 	srv := http.Server{Handler: n.route(""), TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequestClientCert}, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
 	must(srv.ServeTLS(ln, "", ""))
 }
@@ -253,6 +264,24 @@ func (n *node) route(local string) http.Handler {
 			return
 		}
 		op := strings.TrimPrefix(r.URL.Path, "/api/")
+		if op == "health" && local != "" && r.Method == "GET" {
+			ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, "GET", n.probeAddr+"/api/state", nil)
+			res, err := n.client(n.me).Do(req)
+			if err != nil {
+				http.Error(w, "LAN", 503)
+				return
+			}
+			res.Body.Close()
+			if res.StatusCode != 401 {
+				http.Error(w, "HTTPS", 503)
+				return
+			}
+			w.Header().Set("X-Last-Access", fmt.Sprint(n.lastRequest.Load()))
+			w.WriteHeader(204)
+			return
+		}
 		post := r.Method == "POST"
 		if !post && r.Method != "GET" || post && r.Header.Get("X-Tofo") != "1" {
 			denied(w)
@@ -353,9 +382,16 @@ func (n *node) route(local string) http.Handler {
 					bad(w, "设备已移除")
 					return
 				}
+				if op == "compat" && !post && runtime.GOOS != "android" {
+					n.compatible(w, r, &p)
+					return
+				}
 				n.forward(w, r, p)
 				return
 			}
+		}
+		if local == "" {
+			n.lastRequest.Store(time.Now().UnixMilli())
 		}
 		if op == "task" && !own && caller == "" {
 			reply(w, []task{})
@@ -387,11 +423,19 @@ func (n *node) route(local string) http.Handler {
 		if post && n.transfer(w, r, op, caller) {
 			return
 		}
-		if access == "quick" && !(op == "quick" || ((op == "file" || op == "thumb") && strings.HasPrefix(q.Get("path"), "@/"))) {
+		if access == "quick" && !(op == "quick" || ((op == "file" || op == "thumb" || op == "poster" || op == "compat") && strings.HasPrefix(q.Get("path"), "@/"))) {
 			denied(w)
 			return
 		}
-		n.store.serve(w, r, op, own || caller != n.me.ID && access == "write")
+		if !post && op == "poster" {
+			n.poster(w, r)
+			return
+		}
+		if !post && op == "compat" {
+			n.compatible(w, r, nil)
+			return
+		}
+		n.store.routeDisk(w, r, op, own || caller != n.me.ID && access == "write")
 	})
 }
 func cookie(local string) string {
@@ -408,7 +452,8 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 func (n *node) info(access string) any {
-	return map[string]any{"Me": n.me, "Access": access, "Alias": n.store.alias, "Shared": n.store.root != nil && access != "quick", "Writable": n.store.root != nil && !n.store.ro && access == "write", "Capacity": capacity(n.store.base)}
+	roots, canWrite := n.store.describe(access)
+	return map[string]any{"Mounts": roots, "Me": n.me, "Access": access, "Alias": n.store.alias, "Shared": len(roots) > 0 || n.store.root != nil && access != "quick", "Writable": canWrite || n.store.root != nil && !n.store.ro && access == "write", "Capacity": capacity(n.store.base)}
 }
 func (n *node) state(w http.ResponseWriter, own bool) {
 	n.mu.Lock()
@@ -456,7 +501,7 @@ func (n *node) client(p peer) *http.Client {
 		return nil
 	}}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{IdleConnTimeout: 45 * time.Second, MaxIdleConnsPerHost: 8, MaxIdleConns: 12, DisableCompression: true, TLSClientConfig: cfg, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 45 * time.Second}}
-	if _, ok := n.cfg.Peers[p.ID]; ok {
+	if _, ok := n.cfg.Peers[p.ID]; ok || p.ID == n.me.ID {
 		if n.clients == nil {
 			n.clients = map[string]*http.Client{}
 		}
@@ -466,7 +511,9 @@ func (n *node) client(p peer) *http.Client {
 }
 func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) {
 	q := r.URL.Query()
-	q.Del("node")
+	if r.URL.Path != "/api/compat" {
+		q.Del("node")
+	}
 	req, e := http.NewRequestWithContext(r.Context(), r.Method, p.Addr+r.URL.Path+"?"+q.Encode(), r.Body)
 	if e != nil {
 		bad(w, "无效设备")
@@ -498,23 +545,35 @@ func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) {
 // Keep the same listener and browser session across temporary network loss.
 func (n *node) watchNetwork(bind, port string) {
 	scan := bufio.NewScanner(os.Stdin)
+	scan.Buffer(make([]byte, 4096), 2<<20)
 	for scan.Scan() {
-		urls := []string{}
-		for _, addr := range strings.Split(scan.Text(), ",") {
-			ip := net.ParseIP(addr)
-			if lan(ip) && !ip.IsLoopback() && (bind == "0.0.0.0" || bind == addr) {
-				urls = append(urls, "https://"+net.JoinHostPort(addr, port))
-			}
+		if strings.HasPrefix(scan.Text(), "FRAME ") {
+			acceptFrame(scan.Text())
+			continue
 		}
-		if len(urls) == 0 {
-			urls = append(urls, "https://127.0.0.1:"+port)
-		}
-		n.mu.Lock()
-		n.urls = urls
-		for _, client := range n.clients {
-			client.CloseIdleConnections()
-		}
-		n.mu.Unlock()
-		fmt.Println("LAN " + strings.Join(urls, ","))
+		n.updateAddresses(scan.Text(), bind, port)
 	}
+}
+func (n *node) updateAddresses(line, bind, port string) {
+	urls := []string{}
+	for _, addr := range strings.Split(line, ",") {
+		ip := net.ParseIP(addr)
+		if lan(ip) && !ip.IsLoopback() && (bind == "0.0.0.0" || bind == addr) {
+			urls = append(urls, "https://"+net.JoinHostPort(addr, port))
+		}
+	}
+	if len(urls) == 0 {
+		urls = append(urls, "https://127.0.0.1:"+port)
+	}
+	n.mu.Lock()
+	if strings.Join(n.urls, ",") == strings.Join(urls, ",") {
+		n.mu.Unlock()
+		return
+	}
+	n.urls = urls
+	for _, client := range n.clients {
+		client.CloseIdleConnections()
+	}
+	n.mu.Unlock()
+	fmt.Println("LAN " + strings.Join(urls, ","))
 }

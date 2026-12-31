@@ -1,6 +1,6 @@
 {
   "name": "tofo",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "",
   "scripts": {
     "build": "vite build",
@@ -17,6 +17,7 @@
     "@zxing/browser": "^0.2.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "hls.js": "^1.7.5",
     "lucide-react": "^1.94.0",
     "pdfjs-dist": "^5.4.624",
     "prettier": "^3.10.3",

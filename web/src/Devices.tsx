@@ -74,6 +74,7 @@ type DeviceProps = {
   go: (
     p: "device" | "files" | "photo" | "media" | "docs" | "devices" | "quick",
     id?: string,
+    path?: string,
   ) => void;
 };
 async function edit(
@@ -391,9 +392,11 @@ export function Devices({
               {!i
                 ? "—"
                 : i.Shared
-                  ? i.Writable
-                    ? "目录读写 + 快传"
-                    : "目录只读 + 快传"
+                  ? i.Mounts?.length
+                    ? i.Mounts.length + " 个共享目录"
+                    : i.Writable
+                      ? "目录读写 + 快传"
+                      : "目录只读 + 快传"
                   : "仅快传"}
             </span>
             <span>
@@ -444,13 +447,33 @@ export function Overview({
         <>
           <div className="flex items-center justify-between gap-2 mt-8">
             <h2>
-              {i.Alias} · {i.Writable ? "可读写" : "只读"}
+              {i.Mounts?.length
+                ? i.Mounts.length + " 个共享目录"
+                : i.Alias + " · " + (i.Writable ? "可读写" : "只读")}
             </h2>
             <Button onClick={() => go("files", id)}>
               浏览文件
               <ChevronRight />
             </Button>
           </div>
+          {i.Mounts?.map((m) => (
+            <button
+              className="mountRow"
+              key={m.Alias}
+              onClick={() => go("files", id, m.Alias)}
+            >
+              <Folder />
+              <span className="min-w-0 flex-1">
+                <b className="block truncate">{m.Alias}</b>
+                <small>
+                  {m.Writable ? "可读写" : "只读"} ·{" "}
+                  {m.Indexed ? "参与索引" : "未索引"}
+                </small>
+              </span>
+              <small>可用 {size(m.Capacity[0])}</small>
+              <ChevronRight />
+            </button>
+          ))}
           {total > 0 && (
             <>
               <progress value={total - free} max={total} />

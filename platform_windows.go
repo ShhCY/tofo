@@ -2,6 +2,8 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -36,6 +38,7 @@ func get(h win.HWND) string {
 }
 
 type config struct {
+	Mounts                              []mountSpec
 	Name, Dir, Quick, Port, Alias, Bind string
 	ReadOnly                            bool
 }
@@ -63,7 +66,7 @@ func launch() {
 	dir := filepath.Join(home, "Tofo")
 	settings := filepath.Join(dir, "client.json")
 	name, _ := os.Hostname()
-	cfg := config{name, "", "", "8443", "共享文件", "0.0.0.0", false}
+	cfg := config{Name: name, Port: "8443", Alias: "共享文件", Bind: "0.0.0.0"}
 	readJSON(settings, &cfg)
 	var window, device, root, drop, alias, port, bind, ro, start, stop, open, lan, state, heading win.HWND
 	var controls []win.HWND
@@ -99,11 +102,54 @@ func launch() {
 			}
 		}
 	}
+	var exclude, position, disabled, skip win.HWND
+	entries := cfg.Mounts
+	if entries == nil && cfg.Dir != "" {
+		entries = []mountSpec{{Dir: cfg.Dir, Alias: cfg.Alias, ReadOnly: cfg.ReadOnly}}
+	}
+	blank := mountSpec{ReadOnly: true}
+	if len(entries) == 0 {
+		entries = append(entries, blank)
+	}
+	current := 0
+	checked := func(h win.HWND) bool { return win.SendMessage(h, win.BM_GETCHECK, 0, 0) == 1 }
+	mark := func(h win.HWND, v bool) {
+		var value uintptr
+		if v {
+			value = 1
+		}
+		win.SendMessage(h, win.BM_SETCHECK, value, 0)
+	}
+	capture := func() {
+		entries[current] = mountSpec{Dir: get(root), Alias: get(alias), ReadOnly: checked(ro), Disabled: checked(disabled), NoIndex: checked(skip), Exclude: strings.Split(get(exclude), ";")}
+	}
+	render := func() {
+		entry := entries[current]
+		put(position, fmt.Sprintf("共享目录  %d / %d", current+1, len(entries)))
+		put(root, entry.Dir)
+		put(alias, entry.Alias)
+		put(exclude, strings.Join(entry.Exclude, ";"))
+		mark(ro, entry.ReadOnly)
+		mark(disabled, entry.Disabled)
+		mark(skip, entry.NoIndex)
+	}
+
 	run := func() {
 		if child != nil {
 			return
 		}
-		cfg = config{get(device), get(root), get(drop), get(port), get(alias), get(bind), win.SendMessage(ro, win.BM_GETCHECK, 0, 0) == 1}
+		capture()
+		cfg = config{Name: get(device), Quick: get(drop), Port: get(port), Bind: get(bind), Mounts: []mountSpec{}}
+		for _, item := range entries {
+			if item.Dir == "" {
+				continue
+			}
+			if !component(item.Alias) || !filepath.IsAbs(item.Dir) {
+				alert("请填写绝对路径与共享别名")
+				return
+			}
+			cfg.Mounts = append(cfg.Mounts, item)
+		}
 		if cfg.Bind == "" {
 			cfg.Bind = "0.0.0.0"
 		}
@@ -116,10 +162,8 @@ func launch() {
 			alert(e.Error())
 			return
 		}
-		args := []string{"-watch", "-name", cfg.Name, "-dir", cfg.Dir, "-quick", cfg.Quick, "-alias", cfg.Alias, "-bind", cfg.Bind, "-port", cfg.Port}
-		if cfg.ReadOnly {
-			args = append(args, "-ro")
-		}
+		raw, _ := json.Marshal(cfg.Mounts)
+		args := []string{"-watch", "-name", cfg.Name, "-mounts", string(raw), "-quick", cfg.Quick, "-bind", cfg.Bind, "-port", cfg.Port}
 		cmd := exec.Command(exe, args...)
 		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 		out, e := cmd.StdoutPipe()
@@ -198,6 +242,9 @@ func launch() {
 				}
 			case 4:
 				choose(root)
+				if get(root) != "" && get(alias) == "" {
+					put(alias, filepath.Base(get(root)))
+				}
 			case 5:
 				choose(drop)
 			case 6:
@@ -208,7 +255,34 @@ func launch() {
 			case 8:
 				win.DestroyWindow(h)
 			case 9:
-				put(root, "")
+				if win.MessageBox(h, ptr("移除该共享配置？保留原文件。"), ptr("来去 Tofo"), win.MB_YESNO) != win.IDYES {
+					return 0
+				}
+				entries = append(entries[:current], entries[current+1:]...)
+				if len(entries) == 0 {
+					entries = append(entries, blank)
+				}
+				current = min(current, len(entries)-1)
+				render()
+			case 10, 11:
+				capture()
+				delta := 1
+				if w == 10 {
+					delta = -1
+				}
+				current = (current + len(entries) + delta) % len(entries)
+				render()
+			case 12:
+				capture()
+				if entries[current].Dir != "" {
+					entries = append(entries, blank)
+					current = len(entries) - 1
+				}
+				render()
+				choose(root)
+				if get(root) != "" && get(alias) == "" {
+					put(alias, filepath.Base(get(root)))
+				}
 			}
 			return 0
 		case win.WM_CTLCOLORSTATIC:
@@ -257,7 +331,7 @@ func launch() {
 	if win.RegisterClassEx(&wc) == 0 {
 		return
 	}
-	window = win.CreateWindowEx(0, wc.LpszClassName, ptr("来去 Tofo  ·  本机服务"), win.WS_CAPTION|win.WS_SYSMENU|win.WS_MINIMIZEBOX, win.CW_USEDEFAULT, win.CW_USEDEFAULT, 610, 595, 0, 0, inst, nil)
+	window = win.CreateWindowEx(0, wc.LpszClassName, ptr("来去 Tofo  ·  本机服务"), win.WS_CAPTION|win.WS_SYSMENU|win.WS_MINIMIZEBOX, win.CW_USEDEFAULT, win.CW_USEDEFAULT, 610, 703, 0, 0, inst, nil)
 	if window == 0 {
 		return
 	}
@@ -293,21 +367,26 @@ func launch() {
 	port = field("端口", cfg.Port, 336, 176, 137)
 	bind = field("监听地址", cfg.Bind, 24, 221, 196)
 	label("0.0.0.0 表示全部局域网接口", 336, 225, 240)
-	root = field("共享目录", cfg.Dir, 24, 266, 275)
-	pick := btn("选择", 400, 262, 76, 4)
-	clear := btn("清除", 486, 262, 77, 9)
-	alias = field("目录别名", cfg.Alias, 24, 311, 196)
-	ro = add("BUTTON", "共享目录只读", 337, 311, 225, 28, 0, win.BS_AUTOCHECKBOX|win.WS_TABSTOP)
-	if cfg.ReadOnly {
-		win.SendMessage(ro, win.BM_SETCHECK, 1, 0)
-	}
-	drop = field("快传位置", cfg.Quick, 24, 356, 344)
-	quickPick := btn("选择", 468, 352, 95, 5)
-	label("目录留空时仅开启快传。快传位置留空时使用应用数据目录。", 24, 407, 550)
-	label("运行时关闭窗口将收起到托盘。电脑休眠会中断共享。", 24, 439, 550)
-	btn("查看日志", 24, 490, 120, 7)
-	btn("停止并退出", 420, 490, 143, 8)
-	controls = []win.HWND{device, port, root, alias, drop, bind, ro, pick, clear, quickPick}
+	position = label("", 24, 270, 155)
+	prev := btn("上一项", 184, 261, 80, 10)
+	next := btn("下一项", 272, 261, 80, 11)
+	addRoot := btn("＋ 添加", 360, 261, 98, 12)
+	clear := btn("移除", 466, 261, 97, 9)
+	root = field("实际路径", "", 24, 310, 344)
+	pick := btn("选择", 468, 307, 95, 4)
+	alias = field("共享别名", "", 24, 352, 190)
+	ro = add("BUTTON", "只读", 318, 353, 70, 28, 0, win.BS_AUTOCHECKBOX|win.WS_TABSTOP)
+	disabled = add("BUTTON", "停用", 388, 353, 70, 28, 0, win.BS_AUTOCHECKBOX|win.WS_TABSTOP)
+	skip = add("BUTTON", "不建索引", 458, 353, 106, 28, 0, win.BS_AUTOCHECKBOX|win.WS_TABSTOP)
+	exclude = field("排除目录", "", 24, 397, 449)
+	label("填写相对路径，用英文分号分隔。启用的目录不可重叠或重名。", 24, 431, 552)
+	drop = field("快传位置", cfg.Quick, 24, 481, 344)
+	quickPick := btn("选择", 468, 477, 95, 5)
+	label("启动时保存所有配置。运行时关闭窗口将收起到托盘。", 24, 538, 555)
+	btn("查看日志", 24, 586, 120, 7)
+	btn("停止并退出", 420, 586, 143, 8)
+	controls = []win.HWND{device, port, root, alias, drop, bind, ro, pick, clear, quickPick, prev, next, addRoot, disabled, skip, exclude}
+	render()
 	tray = win.NOTIFYICONDATA{HWnd: window, UID: 1, UFlags: win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP, UCallbackMessage: trayEvent, HIcon: icon}
 	tray.CbSize = uint32(unsafe.Sizeof(tray))
 	copy(tray.SzTip[:], syscall.StringToUTF16("来去 Tofo"))
@@ -322,3 +401,5 @@ func launch() {
 		}
 	}
 }
+
+func hideMedia(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} }

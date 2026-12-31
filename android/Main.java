@@ -13,10 +13,11 @@ import java.util.*;
 
 public class Main extends Activity {
     LinearLayout panel;
-    TextView state, root, quick;
+    TextView state, quick;
+    Folders folders;
     Button start, open, stop;
-    EditText name, port, alias;
-    CheckBox ro,keep;
+    EditText name, port;
+    CheckBox keep;
     Spinner network;
     SharedPreferences prefs;
     String dir, drop;
@@ -94,13 +95,7 @@ public class Main extends Activity {
         add(new TextView(this),"停止服务后可调整设置。若熄屏断线，可在应用信息中检查电池限制。",14);
         button("系统应用信息",v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
         name=field("设备名称",prefs.getString("name",Build.MODEL));
-        root=add(new TextView(this),"",14);
-        controls.add(button("选择共享目录",v->pick(1)));
-        controls.add(button("取消共享目录",v->{dir="";savePaths();}));
-        alias=field("目录别名",prefs.getString("alias","共享文件"));
-        ro=add(new CheckBox(this),"共享目录只读",16);
-        ro.setChecked(prefs.getBoolean("ro",false));
-        controls.add(ro);
+        folders=new Folders(this);
         quick=add(new TextView(this),"",14);
         controls.add(button("选择快传位置",v->pick(2)));
         controls.add(button("恢复默认快传位置",v->{drop="";savePaths();}));
@@ -116,7 +111,7 @@ public class Main extends Activity {
     }
     void savePaths() {
         prefs.edit().putString("dir",dir).putString("quick",drop).apply();
-        root.setText("共享目录　"+(dir.isEmpty()?"未开放":dir));
+
         quick.setText("快传位置　"+(drop.isEmpty()?"应用私有目录，卸载前请另存":drop));
     }
     boolean permission() {
@@ -144,23 +139,24 @@ public class Main extends Activity {
             File base=parts[0].equalsIgnoreCase("primary")?Environment.getExternalStorageDirectory():new File("/storage",parts[0]);
             File f=new File(base,parts[1]).getCanonicalFile();
             if(!f.getPath().startsWith(base.getCanonicalPath()+"/")||!f.isDirectory()||!f.canRead())throw new Exception();
-            if(code==1)dir=f.getPath();
+            if(code==1)folders.edit(-1,f.getPath(),false);
             if(code==2)drop=new File(f,"TofoDrop").getPath();
             savePaths();
         }catch(Exception e){message("请选择本机存储中可读的子目录，暂不支持云盘。");}
     }
     void startNode() {
-        if((!dir.isEmpty()||!drop.isEmpty())&&!permission())return;
+        if((folders.needsStorage()||!drop.isEmpty())&&!permission())return;
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},4);
         String bind=network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0";
         prefs.edit().putString("bind",bind).putString("port",port.getText().toString().trim())
-            .putString("name",name.getText().toString().trim()).putString("alias",alias.getText().toString().trim())
-            .putBoolean("ro",ro.isChecked()).putBoolean("keep",keep.isChecked()).apply();
+            .putString("name",name.getText().toString().trim())
+            .putBoolean("keep",keep.isChecked()).apply();
         startForegroundService(new Intent(this,Share.class));
     }
     final Runnable tick=new Runnable(){public void run(){
-        state.setText(Share.status);
+        state.setText(Share.status+Share.diagnostics());
+        folders.enabled(!Share.running);
         for(View v:controls)v.setEnabled(!Share.running);
         start.setEnabled(!Share.running);
         open.setEnabled(!Share.local.isEmpty());

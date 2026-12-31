@@ -13,11 +13,11 @@ import urllib.request
 
 
 class Node:
-    def __init__(self, folder, name):
+    def __init__(self, folder, name, mounts=None):
         self.root = Path(folder) / name
         self.root.mkdir()
         self.process = subprocess.Popen(
-            [sys.argv[1], '-bind', '127.0.0.1', '-port', '0', '-dir', str(self.root),
+            [sys.argv[1], '-bind', '127.0.0.1', '-port', '0', *(['-dir', str(self.root)] if mounts is None else ['-mounts', json.dumps(mounts)]),
              '-name', name, '-home', str(self.root)+'-private'],
             stdout=subprocess.PIPE, text=True)
         data = dict(self.process.stdout.readline().strip().split(' ', 1) for _ in range(4))

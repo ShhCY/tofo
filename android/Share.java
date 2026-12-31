@@ -16,8 +16,8 @@ public class Share extends Service {
     private SharedPreferences prefs;
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi;
-    private final Handler handler=new Handler(Looper.getMainLooper());
-    private String currentIPs="",read="";
+
+    private volatile String currentIPs="",read="";
     private PrintWriter control;
     public IBinder onBind(Intent intent){return null;}
 
@@ -36,21 +36,66 @@ public class Share extends Service {
         }catch(Exception e){return currentIPs;}
         return String.join(",",result);
     }
-    // Detect changes to hotspot interfaces too, even without a default Internet route.
-    private final Runnable checkNetwork=new Runnable(){
-        public void run(){
-            synchronized(Share.this){
-                if(stopped)return;
-                String value=ips();
-                if(control!=null&&!value.equals(currentIPs)){
-                    currentIPs=value;
-                    event("网络变化　"+(value.isEmpty()?"等待局域网":value));
-                    control.println(value);
+    private final VideoFrame frames=new VideoFrame();
+    private WifiManager.MulticastLock multicast;
+    private static volatile long since,last;
+    private static volatile String health="";
+    private final java.util.concurrent.ScheduledExecutorService checks=java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+    private int misses;
+    static String diagnostics(){
+        if(!running)return "";
+        long t=(SystemClock.elapsedRealtime()-since)/1000;
+        return "\n"+health+" · 已运行 "+(t/3600)+" 小时 "+(t/60%60)+" 分钟"+
+            "\n最近访问　"+(last<=0?"暂无":android.text.format.DateFormat.format("MM-dd HH:mm:ss",last));
+    }
+    private boolean healthy(String endpoint){
+        try(Socket socket=new Socket()){
+            int port=new URI(endpoint).getPort();
+            socket.connect(new InetSocketAddress("127.0.0.1",port),1500);
+            socket.setSoTimeout(4200);
+            PrintWriter out=new PrintWriter(socket.getOutputStream(),true);
+            out.print("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:"+port+"\r\nConnection: close\r\n\r\n");
+            out.flush();
+            BufferedReader resp=new BufferedReader(new InputStreamReader(socket.getInputStream()));
+            String statusLine=resp.readLine();
+            if(statusLine==null||!statusLine.startsWith("HTTP/1.1 204"))return false;
+            for(String s=resp.readLine();s!=null&&!s.isEmpty();s=resp.readLine()){
+                if(s.toLowerCase(Locale.ROOT).startsWith("x-last-access:"))last=Long.parseLong(s.substring(s.indexOf(':')+1).trim());
+            }
+            return true;
+        }catch(Exception e){return false;}
+    }
+    private void checkNetwork(){
+        String value=ips(),endpoint;
+        PrintWriter pipe;
+        synchronized(this){
+            if(stopped||local.isEmpty())return;
+            endpoint=local;pipe=control;
+        }
+        if(pipe!=null&&!value.equals(currentIPs)){
+            currentIPs=value;
+            event("网络变化　"+(value.isEmpty()?"等待局域网":value));
+            pipe.println(value);
+        }
+        boolean ok=healthy(endpoint);
+        synchronized(this){
+            if(stopped||!endpoint.equals(local))return;
+            if(ok){
+                if(misses>0)event("健康检查恢复正常");
+                misses=0;
+                health="HTTP 与 HTTPS 正常";
+            }else{
+                misses++;
+                health="服务检查失败 "+misses+"/3";
+                event(health);
+                if(misses>=3&&child!=null){
+                    event("连续三次无响应，重新启动共享进程");
+                    child.destroyForcibly();
+                    misses=0;
                 }
-                handler.postDelayed(this,12000);
             }
         }
-    };
+    }
     @SuppressWarnings("deprecation")
     private void stayAwake(){
         if(!prefs.getBoolean("keep",false))return;
@@ -75,7 +120,13 @@ public class Share extends Service {
         status=intent==null?"系统正在恢复共享…":"正在启动…";
         event(status);
         stayAwake();
-        handler.post(checkNetwork);
+        since=SystemClock.elapsedRealtime();last=0;health="等待服务检查";
+        try{
+            WifiManager manager=getApplicationContext().getSystemService(WifiManager.class);
+            multicast=manager.createMulticastLock("Tofo:Discovery");
+            multicast.acquire();
+        }catch(RuntimeException e){event("Wi-Fi 组播受限，仍可手动设置地址");}
+        checks.scheduleWithFixedDelay(this::checkNetwork,4,12,java.util.concurrent.TimeUnit.SECONDS);
         new Thread(this::supervise,"TofoService").start();
         return START_STICKY;
     }
@@ -113,11 +164,11 @@ public class Share extends Service {
     private boolean serve() throws Exception {
         List<String> args=new ArrayList<>(Arrays.asList(getApplicationInfo().nativeLibraryDir+"/libtofo.so",
             "-home",getFilesDir().toString()));
-        for(String key: new String[]{"port","name","dir","alias","quick","bind"}){
+        for(String key: new String[]{"port","name","mounts","quick","bind"}){
             String value=prefs.getString(key,"");
             if(!value.isEmpty()){args.add("-"+key);args.add(value);}
         }
-        if(prefs.getBoolean("ro",false))args.add("-ro");
+
         java.lang.Process process;
         synchronized(this){
             if(stopped)return false;
@@ -131,7 +182,8 @@ public class Share extends Service {
             while((line=in.readLine())!=null){
                 synchronized(this){
                     if(stopped)return false;
-                    if(line.startsWith("LOCAL "))local=line.substring(6);
+                    if(line.startsWith("LOCAL ")){local=line.substring(6);health="等待服务检查";misses=0;}
+                    else if(line.startsWith("THUMB "))frames.render(line,control);
                     else if(line.startsWith("LAN ")){
                         lan=line.substring(4).split(",")[0];
                         if(lan.startsWith("https://127."))lan="";
@@ -158,7 +210,8 @@ public class Share extends Service {
     }
     @Override public synchronized void onDestroy(){
         stopped=true;
-        handler.removeCallbacks(checkNetwork);
+        checks.shutdownNow();frames.close();
+        if(multicast!=null&&multicast.isHeld())multicast.release();
         if(child!=null)child.destroy();
         if(wifi!=null&&wifi.isHeld())wifi.release();
         if(cpu!=null&&cpu.isHeld())cpu.release();
