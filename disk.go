@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -41,6 +42,8 @@ type catalog struct {
 	Trash map[string]share
 }
 type disk struct {
+	index                   library
+	thumbs                  thumbCache
 	mu                      sync.Mutex
 	root, quick             *os.Root
 	base, drop, alias, file string
@@ -155,13 +158,18 @@ func (d *disk) list(dir string, deep bool) ([]item, error) {
 		if e != nil {
 			continue
 		}
+		// Resolve the parent once, then stat only immediate children.
+		parent, e := d.root.OpenRoot(cur)
+		if e != nil {
+			continue
+		}
 		for _, name := range names {
-			if !component(name) {
+			if !component(name) || name == "@" && cur == "." {
 				continue
 			}
 			p := path.Join(cur, name)
-			st, e := d.stat(p)
-			if e != nil {
+			st, e := parent.Lstat(name)
+			if e != nil || (!st.IsDir() && !st.Mode().IsRegular()) {
 				continue
 			}
 			if deep && st.IsDir() {
@@ -170,6 +178,7 @@ func (d *disk) list(dir string, deep bool) ([]item, error) {
 			}
 			out = append(out, entry(p, st))
 		}
+		parent.Close()
 	}
 	return out, nil
 }
@@ -217,11 +226,26 @@ var media = map[string]string{
 }
 var decoding = make(chan struct{}, 2)
 
-func serveContent(w http.ResponseWriter, r *http.Request, f *os.File, it item, thumb bool) {
+func (d *disk) serveContent(w http.ResponseWriter, r *http.Request, f *os.File, it item, thumb bool) {
 	defer f.Close()
 	typ := media[strings.ToLower(path.Ext(it.Name))]
 	if thumb && strings.HasPrefix(typ, "image/") {
-		decoding <- struct{}{}
+		st, err := f.Stat()
+		if err != nil {
+			http.Error(w, "读取失败", 404)
+			return
+		}
+		key := thumbKey{it.Path, st.ModTime().UnixNano(), st.Size()}
+		if b := d.thumbs.get(key); b != nil {
+			w.Header().Set("Content-Type", "image/jpeg")
+			w.Write(b)
+			return
+		}
+		select {
+		case decoding <- struct{}{}:
+		case <-r.Context().Done():
+			return
+		}
 		defer func() { <-decoding }()
 		c, _, err := image.DecodeConfig(f)
 		f.Seek(0, 0)
@@ -232,7 +256,11 @@ func serveContent(w http.ResponseWriter, r *http.Request, f *os.File, it item, t
 				dst := image.NewRGBA(image.Rect(0, 0, max(1, int(float64(c.Width)*ratio)), max(1, int(float64(c.Height)*ratio))))
 				draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
 				w.Header().Set("Content-Type", "image/jpeg")
-				jpeg.Encode(w, dst, nil)
+				var buf bytes.Buffer
+				if jpeg.Encode(&buf, dst, nil) == nil {
+					d.thumbs.put(key, buf.Bytes())
+					w.Write(buf.Bytes())
+				}
 				return
 			}
 		}
@@ -259,11 +287,11 @@ func (d *disk) serve(w http.ResponseWriter, r *http.Request, op string, writer b
 				http.Error(w, "文件不可用或已撤回", 404)
 				return
 			}
-			serveContent(w, r, f, it, op == "thumb")
+			d.serveContent(w, r, f, it, op == "thumb")
 			return
 		case "list", "scan":
-			rows, e := d.list(p, op == "scan")
 			d.mu.Unlock()
+			rows, e := d.browse(p, q.Get("kind"), q.Get("mode"), op == "scan", q.Get("fresh") == "1")
 			if e != nil {
 				bad(w, "目录不可用")
 				return
@@ -314,6 +342,7 @@ func (d *disk) serve(w http.ResponseWriter, r *http.Request, op string, writer b
 	reply(w, true)
 }
 func (d *disk) change(op, p, to string) error {
+	defer d.index.generation.Add(1)
 	conflict := errors.New("名称无效、目标已存在或不可写")
 	missing := errors.New("内容已变化，请刷新")
 	fail := errors.New("操作失败，请检查存储权限和文件占用")
@@ -454,6 +483,9 @@ func (d *disk) ingest(ctx context.Context, p string, drop bool, src io.Reader, s
 	}
 	if root.Rename(tmp, dest) != nil {
 		return errors.New("保存失败")
+	}
+	if !drop {
+		d.index.generation.Add(1)
 	}
 	if drop {
 		it := item{Name: p, Path: "@/" + token(), Size: count, Time: time.Now().UnixMilli()}

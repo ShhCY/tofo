@@ -38,6 +38,8 @@ export type Item = {
   Done?: number;
   ID?: string;
   Created?: number;
+  Count?: number;
+  Cover?: string;
 };
 type Params = Record<string, string>;
 export function url(action: string, params: Params = {}) {
@@ -50,11 +52,12 @@ export async function api<T = unknown>(
   action: string,
   params: Params = {},
   body?: File | Params,
+  signal?: AbortSignal,
 ) {
   const res = await fetch(
     url(action, params),
     body === undefined
-      ? {}
+      ? { signal }
       : {
           method: "POST",
           headers: { "X-Tofo": "1" },

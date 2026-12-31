@@ -17,7 +17,11 @@ go build -o release/tofo .
 python3 tests/network.py ./release/tofo
 python3 tests/browser.py ./release/tofo
 python3 tests/paired_browser.py ./release/tofo
+python3 tests/reconnect.py ./release/tofo
+python3 tests/performance.py ./release/tofo
 ```
+
+重连测试可在最后追加旧版本核心路径，以验证跨版本读取与恢复。
 
 浏览器测试依赖 Python 3、Playwright、Pillow、reportlab、FFmpeg 和 Chromium，可用 CHROMIUM 环境变量指定可执行文件。自动测试只使用回环地址与临时目录，样本在本机临时生成。网络测试额外构建三个独立身份与存储目录。
 

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, lazy, Suspense } from "react";
+import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { HashRouter, useSearchParams } from "react-router-dom";
 import {
@@ -47,11 +47,13 @@ import {
   join,
 } from "./api";
 import { Button } from "./components/ui/button";
-import { Devices } from "./Devices";
+import { collections, matches } from "./library";
+import { Devices, Overview, AddDevice } from "./Devices";
 import "./style.css";
 const Preview = lazy(() => import("./Preview"));
 const nav = {
-  quick: ["快传区", Send],
+  quick: ["快传", Send],
+  device: ["设备概览", Monitor],
   files: ["文件", Folder],
   photo: ["相册", Images],
   media: ["影音", Clapperboard],
@@ -122,14 +124,25 @@ function Workspace({
     selected = params.get("node") || "",
     node = Object.hasOwn(peers, selected) ? selected : me;
   const page = (
-    Object.hasOwn(nav, params.get("page") || "") ? params.get("page") : "quick"
+    Object.hasOwn(nav, params.get("page") || "") ? params.get("page") : "files"
   ) as Page;
   const path = params.get("path") || "",
     files = page === "files",
     quick = page === "quick",
     task = page === "task",
     trash = page === "trash",
-    manage = page === "devices";
+    manage = page === "devices",
+    overview = page === "device",
+    category = page === "photo" || page === "media" || page === "docs",
+    inside = category && params.has("folder"),
+    flat = category && params.has("all"),
+    folders = category && !inside && !flat;
+  const [adding, add] = useState(false),
+    [limit, showMore] = useState(80);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const manual = useRef(false);
+  const failures = useRef<Record<string, number>>({});
+
   const [info, status] = useState<Record<string, Info | null>>({}),
     [rows, list] = useState<Record<string, Item[]>>({}),
     [rev, bump] = useState(0),
@@ -149,20 +162,30 @@ function Workspace({
     refresh();
     bump((v) => v + 1);
   };
-  function go(page: Page, node = "", path = "") {
-    navigate({ page, node, path });
+  function go(page: Page, node = "", path = "", mode = "") {
+    navigate({
+      page,
+      ...(node ? { node } : {}),
+      ...(path ? { path } : {}),
+      ...(mode ? { [mode]: "1" } : {}),
+    });
     toggle(false);
   }
   const group = JSON.stringify(s.Peers);
-  const sources = files
-    ? [node]
-    : selected && Object.hasOwn(peers, selected)
-      ? [node]
-      : ids;
+  const missing = !!selected && !Object.hasOwn(peers, selected);
+  const sources = missing ? [] : selected ? [node] : ids;
+  useEffect(() => {
+    if (missing) go("files");
+  }, [missing]);
+  const openAdd = () => {
+    toggle(false);
+    add(true);
+  };
+  const grouping = folders || page === "photo";
   const key = params.toString();
   useEffect(() => {
     search("");
-    layout(page === "photo");
+    layout(grouping);
     view(undefined);
     menu(undefined);
     toggle(false);
@@ -170,22 +193,46 @@ function Workspace({
   }, [key]);
   useEffect(() => {
     let live = true;
-    const poll = () =>
-      ids.forEach(async (id) => {
-        let i: Info | null = null;
-        try {
-          i = await api<Info>("info", { node: id });
-        } catch (e) {
-          if (live && (e as { status?: number }).status === 403)
-            list((old) => ({ ...old, [id]: [] }));
-        }
-        if (live) status((prev) => ({ ...prev, [id]: i }));
-      });
+    const checks = new Map<string, AbortController>();
+    const check = async (id: string) => {
+      if (checks.has(id)) return;
+      const controller = new AbortController();
+      checks.set(id, controller);
+      const timeout = setTimeout(() => controller.abort(), 10000);
+      let i: Info | null = null;
+      try {
+        i = await api<Info>("info", { node: id }, undefined, controller.signal);
+        if (!live) return;
+        failures.current[id] = 0;
+      } catch (e) {
+        if (!live) return;
+        const denied = (e as { status?: number }).status === 403;
+        if (denied) list((old) => ({ ...old, [id]: [] }));
+        const n = (failures.current[id] = (failures.current[id] || 0) + 1);
+        if (!denied && n < 2) return;
+      } finally {
+        clearTimeout(timeout);
+        checks.delete(id);
+      }
+      status((old) =>
+        JSON.stringify(old[id]) === JSON.stringify(i)
+          ? old
+          : { ...old, [id]: i },
+      );
+    };
+    const poll = () => {
+      if (!document.hidden) ids.forEach(check);
+    };
     poll();
-    const t = setInterval(poll, 7000);
+    const t = setInterval(poll, 6500);
+    document.addEventListener("visibilitychange", poll);
+    window.addEventListener("online", poll);
     return () => {
       live = false;
+      checks.forEach((c) => c.abort());
       clearInterval(t);
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("online", poll);
     };
   }, [group, rev]);
   const availability = sources
@@ -195,73 +242,123 @@ function Workspace({
     .join("");
   useEffect(() => {
     let live = true;
-    if (manage) return;
-    const poll = () =>
-      sources.forEach(async (id) => {
-        if (!info[id] || (!quick && !task && !info[id].Shared)) return;
-        const op = files ? "list" : quick || trash || task ? page : "scan";
-        try {
-          const v = await api<Item[]>(op, { node: id, path });
-          if (live) {
-            list((old) => ({
-              ...old,
-              [id]: v.map((x) => ({
-                ...x,
-                node: id,
-                Time: x.Created || x.Time,
-              })),
-            }));
-            errors((old) => ({ ...old, [id]: "" }));
-          }
-        } catch (e) {
-          if (live && quick && (e as { status?: number }).status === 502) {
-            // Preserve visible rows if the source went offline before the availability poll.
-            status((old) => ({ ...old, [id]: null }));
-            return;
-          }
-          if (live) list((old) => ({ ...old, [id]: [] }));
-          if (live) errors((old) => ({ ...old, [id]: String(e) }));
+    if (manage || overview) return;
+    const fresh = manual.current;
+    manual.current = false;
+    const controllers = new Map<string, AbortController>();
+    async function read(id: string) {
+      if (
+        !info[id] ||
+        (!quick && !task && !info[id].Shared) ||
+        controllers.has(id)
+      )
+        return;
+      const op =
+        files || inside ? "list" : quick || trash || task ? page : "scan";
+      const controller = new AbortController();
+      controllers.set(id, controller);
+      try {
+        let v = await api<Item[]>(
+          op,
+          {
+            node: id,
+            path,
+            ...(category
+              ? {
+                  kind: page,
+                  mode: folders ? "folders" : "all",
+                  fresh: fresh ? "1" : "0",
+                }
+              : {}),
+          },
+          undefined,
+          controller.signal,
+        );
+        if (folders) v = collections(v, page, info[id]!.Alias);
+        if (live) {
+          list((old) => ({
+            ...old,
+            [id]: v.map((x) => ({ ...x, node: id, Time: x.Created || x.Time })),
+          }));
+          errors((old) => ({ ...old, [id]: "" }));
         }
-      });
+      } catch (e) {
+        if (!live) return;
+        if ((e as { status?: number }).status === 502) {
+          errors((old) => ({ ...old, [id]: "连接中断，正在重试…" }));
+          status((old) => ({ ...old, [id]: null }));
+          return;
+        }
+        list((old) => ({ ...old, [id]: [] }));
+        errors((old) => ({
+          ...old,
+          [id]: e instanceof Error ? e.message : "加载失败",
+        }));
+      } finally {
+        controllers.delete(id);
+      }
+    }
+    const poll = () => {
+      if (!document.hidden) sources.forEach(read);
+    };
     poll();
-    const t = task || quick ? setInterval(poll, task ? 1500 : 5000) : undefined;
+    const t = task || quick ? setInterval(poll, task ? 2000 : 6000) : undefined;
+    document.addEventListener("visibilitychange", poll);
     return () => {
       live = false;
+      controllers.forEach((c) => c.abort());
       clearInterval(t);
+      document.removeEventListener("visibilitychange", poll);
     };
   }, [key, group, availability, rev]);
   useEffect(() => {
     list({});
     errors({});
   }, [key, group]);
-  const writable = info[node]?.Writable,
+  const writable = !missing && sources.length === 1 && info[node]?.Writable,
     canUpload = quick ? s.Owner : files && writable;
-  const filtered = sources
-    .flatMap((id) =>
-      !quick && !task && !info[id]?.Shared ? [] : rows[id] || [],
-    )
-    .filter((x) => {
-      const k = kind(x);
-      return (
-        x.Name.toLowerCase().includes(filter.toLowerCase()) &&
-        (page === "photo"
-          ? k === "photo"
-          : page === "media"
-            ? ["video", "audio"].includes(k)
-            : page === "docs"
-              ? ["pdf", "text", "md"].includes(k)
-              : true)
-      );
-    })
-    .sort(
-      (a, b) =>
-        Number(!!b.Dir) - Number(!!a.Dir) ||
-        (sort === "name"
-          ? a.Name.localeCompare(b.Name, "zh")
-          : sort === "time"
-            ? b.Time - a.Time
-            : b.Size - a.Size),
+  const loading = sources.some(
+    (id) =>
+      info[id] === undefined ||
+      (!!info[id] &&
+        (quick || task || info[id].Shared) &&
+        rows[id] === undefined &&
+        !failed[id]),
+  );
+  const filtered = useMemo(
+    () =>
+      sources
+        .flatMap((id) =>
+          !quick && !task && !info[id]?.Shared ? [] : rows[id] || [],
+        )
+        .filter(
+          (x) =>
+            x.Name.toLowerCase().includes(filter.toLowerCase()) &&
+            (folders ? x.Count !== undefined : matches(x, page)),
+        )
+        .sort(
+          (a, b) =>
+            Number(!!b.Dir) - Number(!!a.Dir) ||
+            (sort === "name"
+              ? a.Name.localeCompare(b.Name, "zh")
+              : sort === "time"
+                ? b.Time - a.Time
+                : b.Size - a.Size),
+        ),
+    [rows, availability, key, filter, sort, group],
+  );
+  useEffect(() => showMore(80), [key, filter, sort]);
+  useEffect(() => {
+    if (!sentinel.current) return;
+    const more = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) showMore((n) => n + 80);
+      },
+      { rootMargin: "420px" },
     );
+    more.observe(sentinel.current);
+    return () => more.disconnect();
+  }, [limit, filtered.length, key]);
   const offline = sources.filter((id) => info[id] === null),
     pending = Object.keys(s.Pending).length;
   async function upload(batch: File[]) {
@@ -288,6 +385,7 @@ function Workspace({
     }
   }
   function open(x: Item) {
+    if (folders) return go(page, x.node, x.Path, "folder");
     if (trash || task) return more(x);
     if (x.Dir) go("files", x.node, x.Path);
     else view(x);
@@ -335,65 +433,90 @@ function Workspace({
       : ids.some((k) => k !== id && peers[k].Name === peers[id]?.Name)
         ? " · " + id.slice(0, 6)
         : "");
-  const blank = filter
-    ? "没有匹配的文件"
-    : files && !info[node]?.Shared
-      ? "暂无共享目录"
-      : quick
-        ? "还没有快传文件"
-        : trash
-          ? "回收站为空"
-          : task
-            ? "暂无传输任务"
-            : "这里还没有文件";
+  const blank = loading
+    ? "正在加载…"
+    : filter
+      ? "没有匹配的文件"
+      : files && !sources.some((id) => info[id]?.Shared)
+        ? "暂无共享目录"
+        : quick
+          ? "还没有快传文件"
+          : trash
+            ? "回收站为空"
+            : task
+              ? "暂无传输任务"
+              : "这里还没有文件";
   const allowed = ids.filter((id) => info[id]?.Writable);
+  function linkTo(p: Page) {
+    const [name, Icon] = nav[p];
+    return (
+      <button
+        key={p}
+        aria-current={p === page ? "page" : undefined}
+        className={p === page ? "active" : ""}
+        onClick={() => go(p)}
+      >
+        <Icon />
+        {name}
+        {p === "devices" && pending > 0 && <b>{pending}</b>}
+      </button>
+    );
+  }
   const sidebar = (
     <aside>
       <Brand />
       <nav>
-        {(Object.keys(nav) as Page[]).map((p) => {
-          const [name, Icon] = nav[p];
-          return (
-            <button
-              key={p}
-              className={p === page ? "active" : ""}
-              onClick={() => go(p)}
-            >
-              <Icon />
-              {name}
-              {p === "devices" && pending > 0 && <b>{pending}</b>}
-            </button>
-          );
-        })}
+        <div className="groupname">内容</div>
+        {linkTo("files")}
+        {linkTo("photo")}
+        {linkTo("media")}
+        {linkTo("docs")}
       </nav>
       <div className="groupname">
-        <span className="truncate">{s.Group}</span>
+        设备
         {s.Owner && (
-          <button title="添加设备" onClick={() => go("devices")}>
+          <button title="添加设备" onClick={openAdd}>
             <Plus />
           </button>
         )}
       </div>
-      {ids.map((id) => {
-        const Icon = peers[id].Mobile ? Smartphone : Monitor;
-        return (
-          <button
-            key={id}
-            className={"node " + (files && id === node ? "active" : "")}
-            onClick={() => go("files", id)}
-          >
-            <Icon />
-            <span className="truncate">{device(id)}</span>
-            <i className={info[id] ? "online" : ""} />
-          </button>
-        );
-      })}
+      <div className="nodeList">
+        {ids.map((id) => {
+          const Icon = peers[id].Mobile ? Smartphone : Monitor;
+          return (
+            <button
+              key={id}
+              className={"node " + (overview && id === node ? "active" : "")}
+              onClick={() => go("device", id)}
+            >
+              <Icon />
+              <span className="truncate">{device(id)}</span>
+              <i
+                title={info[id] ? "在线" : "未连接"}
+                className={info[id] ? "online" : ""}
+              />
+            </button>
+          );
+        })}
+      </div>
+      <nav>
+        <div className="groupname">工具</div>
+        {linkTo("quick")}
+      </nav>
+      {s.Owner && (
+        <nav>
+          <div className="groupname">管理</div>
+          {linkTo("task")}
+          {linkTo("trash")}
+          {linkTo("devices")}
+        </nav>
+      )}
       <footer>
         <button onClick={logout}>
           <LogOut />
           退出登录
         </button>
-        <small>Tofo · v0.1</small>
+        <small>Tofo · v0.2</small>
       </footer>
     </aside>
   );
@@ -439,7 +562,15 @@ function Workspace({
           <h1>{nav[page][0]}</h1>
           <div className="flex-1" />
           {!manage && (
-            <Button size="icon" variant="ghost" title="刷新" onClick={reload}>
+            <Button
+              size="icon"
+              variant="ghost"
+              title="刷新"
+              onClick={() => {
+                manual.current = true;
+                reload();
+              }}
+            >
               <RefreshCw />
             </Button>
           )}
@@ -470,8 +601,10 @@ function Workspace({
           </button>
         )}
         {busy && <div className="warn">{busy}，请保持网页打开</div>}
-        {manage ? (
-          <Devices s={s} info={info} refresh={reload} />
+        {overview ? (
+          <Overview id={selected} go={go} s={s} info={info} refresh={reload} />
+        ) : manage ? (
+          <Devices s={s} info={info} refresh={reload} go={go} add={openAdd} />
         ) : (
           <>
             {quick && s.Owner && (
@@ -504,8 +637,35 @@ function Workspace({
                 </svg>
               </button>
             )}
-            {files && (
+            {category && !inside && (
+              <div className="seg libraryMode">
+                <button
+                  aria-pressed={folders}
+                  onClick={() => go(page, selected)}
+                >
+                  按目录
+                </button>
+                <button
+                  aria-pressed={flat}
+                  onClick={() => go(page, selected, "", "all")}
+                >
+                  全部{page === "photo" ? "照片" : nav[page][0]}
+                </button>
+              </div>
+            )}
+            {inside && (
               <div className="crumb">
+                <button onClick={() => go(page)}>全部目录</button>
+                <ChevronRight />
+                <span>{device(node)}</span>
+                <ChevronRight />
+                {path || info[node]?.Alias}
+              </div>
+            )}
+            {files && (selected || path) && (
+              <div className="crumb">
+                <button onClick={() => go("files")}>全部设备</button>
+                <ChevronRight />
                 <button onClick={() => go("files", node)}>
                   <HardDrive />
                   {device(node)} / {info[node]?.Alias}
@@ -541,11 +701,13 @@ function Workspace({
                 ),
             )}
             <div className="toolbar">
-              {!files && (
+              {!inside && !path && (
                 <select
                   aria-label="来源设备"
                   value={selected}
-                  onChange={(e) => go(page, e.target.value)}
+                  onChange={(e) =>
+                    go(page, e.target.value, "", flat ? "all" : "")
+                  }
                 >
                   <option value="">全部设备</option>
                   {ids.map((id) => (
@@ -560,7 +722,13 @@ function Workspace({
                 <input
                   value={filter}
                   onChange={(e) => search(e.target.value)}
-                  placeholder={files ? "搜索当前目录" : "搜索文件"}
+                  placeholder={
+                    folders
+                      ? "搜索目录"
+                      : files || inside
+                        ? "搜索当前目录"
+                        : "搜索文件"
+                  }
                 />
               </label>
               <div className="flex-1" />
@@ -595,7 +763,7 @@ function Workspace({
                 </div>
               )}
             </div>
-            {!grid && (
+            {!grid && !folders && (
               <div className="row labels">
                 <span>名称 · {filtered.length}</span>
                 <span>来源设备</span>
@@ -611,8 +779,56 @@ function Workspace({
                 </span>
               </div>
             )}
-            <div className={grid ? "tiles" : ""}>
-              {filtered.map((x) => {
+            <div
+              className={
+                folders
+                  ? grid
+                    ? "albumGrid"
+                    : "albumList"
+                  : grid
+                    ? "tiles"
+                    : ""
+              }
+            >
+              {filtered.slice(0, limit).map((x) => {
+                if (folders) {
+                  const Cover =
+                    page === "media"
+                      ? Clapperboard
+                      : page === "photo"
+                        ? Images
+                        : FileText;
+                  const parent = x.Path.split("/").slice(0, -1).join("/");
+                  return (
+                    <button
+                      className={"album " + page}
+                      key={x.node + x.Path}
+                      onClick={() => open(x)}
+                      title={device(x.node) + " / " + x.Path}
+                    >
+                      <span className="cover">
+                        <Cover />
+                        {x.Cover && (
+                          <img
+                            loading="lazy"
+                            decoding="async"
+                            alt=""
+                            onError={(e) => (e.currentTarget.hidden = true)}
+                            src={link({ ...x, Path: x.Cover }, "thumb")}
+                          />
+                        )}
+                      </span>
+                      <span className="min-w-0">
+                        <b className="truncate block">{x.Name}</b>
+                        <small className="truncate">
+                          {device(x.node)}
+                          {parent && " / " + parent}
+                        </small>
+                      </span>
+                      <small>{x.Count} 项</small>
+                    </button>
+                  );
+                }
                 const Icon =
                   (
                     {
@@ -695,30 +911,47 @@ function Workspace({
                 );
               })}
             </div>
+            {filtered.length > limit && (
+              <div ref={sentinel} className="py-4 text-center">
+                正在加载…
+              </div>
+            )}
             {!filtered.length && (
               <div className="empty">
                 <Inbox />
                 <h2>{blank}</h2>
                 <p>
-                  {files && !info[node]?.Shared
-                    ? "请在来源设备的客户端选择目录并授权。"
-                    : quick
-                      ? "在线设备分享的文件会出现在这里。"
-                      : ""}
+                  {loading
+                    ? ""
+                    : files && !sources.some((id) => info[id]?.Shared)
+                      ? "请在来源设备的客户端选择目录并授权。"
+                      : quick
+                        ? "在线设备分享的文件会出现在这里。"
+                        : ""}
                 </p>
-                {quick && s.Owner && !ids.slice(1).length && (
-                  <button
-                    className="text-primary mt-4"
-                    onClick={() => go("devices")}
-                  >
-                    配对另一台设备 →
-                  </button>
-                )}
+                {!loading &&
+                  (files || quick) &&
+                  s.Owner &&
+                  !ids.slice(1).length && (
+                    <button className="text-primary mt-4" onClick={openAdd}>
+                      配对另一台设备 →
+                    </button>
+                  )}
               </div>
             )}
           </>
         )}
       </main>
+      {adding && (
+        <Modal close={() => add(false)}>
+          <AddDevice
+            key={s.Me.ID}
+            s={s}
+            refresh={reload}
+            close={() => add(false)}
+          />
+        </Modal>
+      )}
       {item && (
         <Modal close={() => menu(undefined)}>
           <h2 className="break-all pr-8">{item.Name}</h2>
@@ -892,9 +1125,11 @@ function App() {
     [ready, done] = useState(false);
   const refresh = async () => {
     try {
-      set(state.parse(await api("state")));
-    } catch {
-      set(undefined);
+      const next = state.parse(await api("state"));
+      set((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
+    } catch (e) {
+      if ((e as { status?: number }).status === 401) set(undefined);
+      else toast("服务暂时无响应，正在重连。若服务已重启，请重新打开工作区。");
     } finally {
       done(true);
     }
@@ -913,9 +1148,16 @@ function App() {
     else refresh();
   }, []);
   useEffect(() => {
-    if (s?.Owner) {
-      const t = setInterval(refresh, 4500);
-      return () => clearInterval(t);
+    if (s) {
+      const poll = () => {
+        if (!document.hidden) refresh();
+      };
+      const t = setInterval(poll, 4500);
+      document.addEventListener("visibilitychange", poll);
+      return () => {
+        clearInterval(t);
+        document.removeEventListener("visibilitychange", poll);
+      };
     }
   }, [s?.Owner]);
   return (

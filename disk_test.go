@@ -58,3 +58,56 @@ func TestReadOnly(t *testing.T) {
 		t.Fatal("wrote into read-only share")
 	}
 }
+
+func TestLibraryViews(t *testing.T) {
+	d, dir := fixture(t, false)
+	for _, folder := range []string{"A/旅行", "B/旅行", ".hidden"} {
+		if err := os.MkdirAll(filepath.Join(dir, folder), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"A/旅行/a.jpg", "A/旅行/c.PNG", "B/旅行/a.jpg", "B/旅行/1.mp4", "B/旅行/notes.md", ".hidden/x.png", "root.gif"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("data"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, err := d.browse("", "photo", "folders", true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := map[string]int{}
+	for _, f := range rows.([]collection) {
+		counts[f.Path] = f.Count
+	}
+	if len(counts) != 3 || counts["A/旅行"] != 2 || counts["B/旅行"] != 1 || counts[""] != 1 {
+		t.Fatalf("wrong folder grouping %v", counts)
+	}
+	count := func(kind string, fresh bool) int {
+		files, e := d.browse("", kind, "all", true, fresh)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return len(files.([]item))
+	}
+	if count("photo", false) != 4 || count("media", false) != 1 || count("docs", false) != 1 {
+		t.Fatal("unexpected category")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.md"), []byte("a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if count("docs", true) != 2 {
+		t.Fatal("manual refresh missed external edit")
+	}
+	if err := d.change("delete", "new.md", ""); err != nil {
+		t.Fatal(err)
+	}
+	if count("docs", false) != 1 {
+		t.Fatal("cache retained deleted item")
+	}
+	if err := d.ingest(t.Context(), "hello.md", false, bytes.NewBufferString("test"), 4, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if count("docs", false) != 2 {
+		t.Fatal("cache missed upload")
+	}
+}

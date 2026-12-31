@@ -31,11 +31,27 @@ def check(node):
         def click(label):p.get_by_text(label,exact=True).first.click()
         def shot(label):
             if os.getenv('SHOTS'):p.screenshot(path='/tmp/'+label+'.png')
-        p.locator('.hero').wait_for()
+        p.locator('.entry').first.wait_for()
+        assert p.locator('h1').inner_text()=='文件'
         shot('home')
+        p.locator('aside .node').first.click()
+        assert p.locator('h1').inner_text()=='设备概览'
+        click('浏览文件')
+        p.locator('.row .entry').first.wait_for()
+        p.locator('aside').get_by_title('添加设备').click()
+        p.get_by_role('dialog').wait_for()
+        assert p.locator('h1').inner_text()=='文件'
+        p.get_by_role('dialog').get_by_title('关闭').click()
+        click('文档')
+        p.locator('.album').first.click()
+        p.get_by_text('笔记.md',exact=True).wait_for()
+        assert p.locator('.entry').count()==2
+        click('文件')
+        click('快传')
+        p.locator('.hero').wait_for()
         p.locator('input[type=file]').set_input_files(str(root/'日落 1.png'))
         click('日落 1.png')
-        wait('document.querySelector(".photo img")?.naturalWidth===300')
+        wait('document.querySelector(".lightbox img")?.naturalWidth===300')
         p.get_by_title('放大').click()
         p.get_by_text('150%').wait_for()
         p.keyboard.press('Escape')
@@ -57,6 +73,7 @@ def check(node):
         wait('document.querySelector("video")?.currentTime>12.1')
         p.keyboard.press('Escape')
         click('相册')
+        p.locator('.album').first.click()
         p.locator('.tiles img').first.wait_for()
         p.locator('.entry').first.click()
         p.get_by_title('下一张').click()
@@ -68,8 +85,9 @@ def check(node):
         assert p.evaluate('document.body.scrollWidth<=390')
         p.get_by_title('菜单').click()
         click('设备管理')
+        click('添加设备')
         click('生成邀请')
-        p.locator('article svg[height="188"]').wait_for()
+        p.locator('.modal svg[height="188"]').wait_for()
         shot('devices')
         assert p.evaluate('document.body.scrollWidth<=390')
         # The disposable HTTPS fixture uses an ephemeral, self-signed localhost certificate.
@@ -83,7 +101,7 @@ def check(node):
         assert guest.request.post(node.addr+'/api/delete?path=book.pdf',headers={'X-Tofo':'1'}).status==403
         assert guest.request.post(node.addr+'/api/invite',headers={'X-Tofo':'1'},data={}).status==403
         assert guest.request.get(node.addr+'/api/state').json()['Owner'] is False
-        guest.get_by_text('文件',exact=True).click()
+        guest.get_by_role('button', name='文件', exact=True).click()
         guest.get_by_text('短片.webm',exact=True).click()
         guest.locator('video').wait_for()
         guest.wait_for_timeout(900)

@@ -45,7 +45,7 @@ func (n *node) knock(w http.ResponseWriter, r *http.Request, id, ip string) {
 }
 func (n *node) manage(w http.ResponseWriter, r *http.Request, op string) bool {
 	switch op {
-	case "invite", "pair", "approve", "remove", "permission", "address", "group":
+	case "invite", "pair", "approve", "reject", "remove", "permission", "address", "group":
 	default:
 		return false
 	}
@@ -54,8 +54,11 @@ func (n *node) manage(w http.ResponseWriter, r *http.Request, op string) bool {
 		return true
 	}
 	if op == "pair" {
+		n.mu.Lock()
+		validAddr := slices.Contains(n.urls, data.Addr)
+		n.mu.Unlock()
 		u, e := url.Parse(strings.TrimSpace(data.Value))
-		if e != nil || !strings.HasPrefix(u.Fragment, "pair=") || !slices.Contains(n.urls, data.Addr) || !validAccess(data.Access) {
+		if e != nil || !strings.HasPrefix(u.Fragment, "pair=") || !validAddr || !validAccess(data.Access) {
 			bad(w, "邀请内容或权限不正确")
 			return true
 		}
@@ -126,7 +129,13 @@ func (n *node) manage(w http.ResponseWriter, r *http.Request, op string) bool {
 		p.Access = data.Access
 		n.cfg.Peers[p.ID] = p
 		delete(n.pending, data.ID)
+	case "reject":
+		delete(n.pending, data.ID)
 	case "remove":
+		if c := n.clients[data.ID]; c != nil {
+			c.CloseIdleConnections()
+			delete(n.clients, data.ID)
+		}
 		delete(n.pending, data.ID)
 		delete(n.cfg.Peers, data.ID)
 	case "permission":

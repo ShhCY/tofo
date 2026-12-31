@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -47,6 +48,7 @@ type identity struct {
 	Peers map[string]peer
 }
 type node struct {
+	clients            map[string]*http.Client
 	mu                 sync.Mutex
 	me                 peer
 	cert               tls.Certificate
@@ -211,6 +213,9 @@ func main() {
 	local, e := net.Listen("tcp4", "127.0.0.1:0")
 	must(e)
 	fmt.Printf("LOCAL http://%s/#owner=%s\nLAN %s\nREAD %s\nID %s\n", local.Addr(), n.owner, strings.Join(n.urls, ","), n.guest, n.me.ID)
+	if runtime.GOOS == "android" {
+		go n.watchNetwork(*bind, portstr)
+	}
 	go func() {
 		s := http.Server{Handler: n.route(local.Addr().String()), ReadHeaderTimeout: 8 * time.Second}
 		must(s.Serve(local))
@@ -240,6 +245,9 @@ func (n *node) route(local string) http.Handler {
 				h.Set("Content-Type", "text/javascript; charset=utf-8")
 			case ".css":
 				h.Set("Content-Type", "text/css; charset=utf-8")
+			}
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				h.Set("Cache-Control", "private, max-age=31536000, immutable")
 			}
 			ui.ServeHTTP(w, r)
 			return
@@ -435,6 +443,11 @@ func validURL(addr string) bool {
 	return u.Scheme == "https" && u.User == nil && u.Port() != "" && lan(net.ParseIP(u.Hostname())) && addr == "https://"+u.Host
 }
 func (n *node) client(p peer) *http.Client {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if c := n.clients[p.ID]; c != nil {
+		return c
+	}
 	// Peer identity is pinned out of band via a one-time invitation, independent of DHCP.
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{n.cert}, InsecureSkipVerify: true, VerifyConnection: func(s tls.ConnectionState) error {
 		if len(s.PeerCertificates) == 0 || !match(p.ID, fingerprint(s.PeerCertificates[0].Raw)) {
@@ -442,7 +455,14 @@ func (n *node) client(p peer) *http.Client {
 		}
 		return nil
 	}}
-	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{DisableKeepAlives: true, DisableCompression: true, TLSClientConfig: cfg, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 45 * time.Second}}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Transport: &http.Transport{IdleConnTimeout: 45 * time.Second, MaxIdleConnsPerHost: 8, MaxIdleConns: 12, DisableCompression: true, TLSClientConfig: cfg, DialContext: (&net.Dialer{Timeout: 4 * time.Second}).DialContext, TLSHandshakeTimeout: 6 * time.Second, ResponseHeaderTimeout: 45 * time.Second}}
+	if _, ok := n.cfg.Peers[p.ID]; ok {
+		if n.clients == nil {
+			n.clients = map[string]*http.Client{}
+		}
+		n.clients[p.ID] = client
+	}
+	return client
 }
 func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) {
 	q := r.URL.Query()
@@ -472,4 +492,29 @@ func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	w.WriteHeader(res.StatusCode)
 	io.Copy(w, res.Body)
+}
+
+// The Android service supplies local interface changes through the private pipe.
+// Keep the same listener and browser session across temporary network loss.
+func (n *node) watchNetwork(bind, port string) {
+	scan := bufio.NewScanner(os.Stdin)
+	for scan.Scan() {
+		urls := []string{}
+		for _, addr := range strings.Split(scan.Text(), ",") {
+			ip := net.ParseIP(addr)
+			if lan(ip) && !ip.IsLoopback() && (bind == "0.0.0.0" || bind == addr) {
+				urls = append(urls, "https://"+net.JoinHostPort(addr, port))
+			}
+		}
+		if len(urls) == 0 {
+			urls = append(urls, "https://127.0.0.1:"+port)
+		}
+		n.mu.Lock()
+		n.urls = urls
+		for _, client := range n.clients {
+			client.CloseIdleConnections()
+		}
+		n.mu.Unlock()
+		fmt.Println("LAN " + strings.Join(urls, ","))
+	}
 }

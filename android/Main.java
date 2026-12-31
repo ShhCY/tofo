@@ -16,7 +16,7 @@ public class Main extends Activity {
     TextView state, root, quick;
     Button start, open, stop;
     EditText name, port, alias;
-    CheckBox ro;
+    CheckBox ro,keep;
     Spinner network;
     SharedPreferences prefs;
     String dir, drop;
@@ -88,7 +88,11 @@ public class Main extends Activity {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Tofo",Share.lan));
             message("地址已复制");
         });
-        add(new TextView(this),"停止服务后可调整设置。系统省电策略可能中断后台传输。",14);
+        keep=add(new CheckBox(this),"熄屏时保持连接（增加耗电）",16);
+        keep.setChecked(prefs.getBoolean("keep",false));
+        controls.add(keep);
+        add(new TextView(this),"停止服务后可调整设置。若熄屏断线，可在应用信息中检查电池限制。",14);
+        button("系统应用信息",v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
         name=field("设备名称",prefs.getString("name",Build.MODEL));
         root=add(new TextView(this),"",14);
         controls.add(button("选择共享目录",v->pick(1)));
@@ -106,8 +110,8 @@ public class Main extends Activity {
         controls.add(network);
         port=field("局域网 HTTPS 端口",prefs.getString("port","8443"));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        add(new TextView(this),"本次运行日志",16);
-        button("查看日志",v->new AlertDialog.Builder(this).setMessage(Share.log).setPositiveButton("关闭",null).show());
+        add(new TextView(this),"最近运行日志",16);
+        button("查看日志",v->new AlertDialog.Builder(this).setMessage(prefs.getString("events","暂无日志")).setPositiveButton("关闭",null).show());
         savePaths();
     }
     void savePaths() {
@@ -152,8 +156,8 @@ public class Main extends Activity {
         String bind=network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0";
         prefs.edit().putString("bind",bind).putString("port",port.getText().toString().trim())
             .putString("name",name.getText().toString().trim()).putString("alias",alias.getText().toString().trim())
-            .putBoolean("ro",ro.isChecked()).apply();
-        startForegroundService(new Intent(this,Share.class).putExtra("ips",String.join(",",ips)));
+            .putBoolean("ro",ro.isChecked()).putBoolean("keep",keep.isChecked()).apply();
+        startForegroundService(new Intent(this,Share.class));
     }
     final Runnable tick=new Runnable(){public void run(){
         state.setText(Share.status);
