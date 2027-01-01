@@ -13,11 +13,19 @@ import (
 type delegation struct {
 	Account, Terminal, Cert, Proof, Source, Target string
 	Until                                          int64
+	Space, Epoch                                   string
 }
 
 func (d delegation) valid() bool {
 	now := time.Now().Unix()
-	return d.Until > now && d.Until <= now+43260 && verifyKey(d.Account, "tofo-terminal-v1:"+d.Terminal, d.Cert) && verifyKey(d.Terminal, "tofo-personal-v1:"+d.Source+":"+d.Target+":"+strconv.FormatInt(d.Until, 10), d.Proof)
+	msg := "tofo-personal-v1:" + d.Source + ":" + d.Target + ":" + strconv.FormatInt(d.Until, 10)
+	if d.Space != "personal" {
+		if len(d.Space) != 40 || d.Epoch == "" {
+			return false
+		}
+		msg += ":" + d.Space + ":" + d.Epoch
+	}
+	return d.Until > now && d.Until <= now+43260 && verifyKey(d.Account, "tofo-terminal-v1:"+d.Terminal, d.Cert) && verifyKey(d.Terminal, msg, d.Proof)
 }
 func (n *node) recvPersonal(w http.ResponseWriter, r *http.Request, op, caller, encoded string) {
 	raw, e := base64.RawURLEncoding.DecodeString(encoded)
@@ -28,14 +36,16 @@ func (n *node) recvPersonal(w http.ResponseWriter, r *http.Request, op, caller, 
 	}
 	a := n.acl
 	a.Lock()
-	if a.Admin != d.Account || a.Revoked[d.Terminal] {
+	s := a.Rooms[d.Space]
+	if s == nil || s.Members[d.Account] == nil || s.Deleted || a.Revoked[d.Terminal] || d.Space == "personal" && a.Admin != d.Account || d.Space != "personal" && s.Epoch[d.Account] != d.Epoch {
 		a.Unlock()
 		denied(w)
 		return
 	}
 	// This single request cannot establish a reusable browser session.
+	a.Terminals[d.Terminal] = d.Account
 	key := token()
-	a.active[key] = visit{d.Account, d.Terminal, "personal", "", d.Until}
+	a.active[key] = visit{d.Account, d.Terminal, d.Space, "", d.Until}
 	a.Unlock()
 	defer func() { a.Lock(); delete(a.active, key); a.Unlock() }()
 	r.Header.Del("Cookie")

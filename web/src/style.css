@@ -1383,3 +1383,62 @@ nav button:hover,
 .bg-white {
   background: var(--light);
 }
+.settings .stack,
+.settings article.stack,
+.settings details[open] .stack {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin-top: 12px;
+}
+.settings :is(input:not([type="checkbox"]), select),
+.switcher {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  min-width: 0;
+  color: var(--ink);
+  background: var(--light);
+  max-width: 100%;
+}
+.settings .choices,
+.settings .tabs,
+.settings article > div {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.settings input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  accent-color: var(--orange);
+}
+.settings summary,
+.settings .digits {
+  color: var(--orange);
+}
+.settings .digits {
+  font: 500 32px monospace;
+  letter-spacing: 0.14em;
+}
+.switcher {
+  margin: 6px 12px 10px;
+  width: calc(100% - 24px);
+}
+.settings .tabs {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 12px;
+}
+.auth {
+  background: #161617;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 22px;
+  gap: 14px;
+}
+.auth .choices {
+  justify-content: flex-start;
+}
+.settings small {
+  overflow-wrap: anywhere;
+}

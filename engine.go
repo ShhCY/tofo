@@ -103,6 +103,7 @@ func startEngine(o options) (out *engine, err error) {
 	mountDisks(n.store, o.Mounts, o.Quick, o.Home)
 	n.cfg = identity{"我的设备", map[string]peer{}}
 	readJSON(filepath.Join(n.home, "group.json"), &n.cfg)
+	n.preparePolicy(o.Mounts)
 	n.me = peer{fingerprint(cert.Certificate[0]), o.Name, "", "write", runtime.GOOS == "android"}
 	ln, err = net.Listen("tcp4", net.JoinHostPort(o.Bind, strconv.Itoa(o.Port)))
 	if err != nil {

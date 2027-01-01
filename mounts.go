@@ -11,11 +11,13 @@ import (
 )
 
 type mountSpec struct {
+	UID                         string
 	Dir, Alias                  string
 	ReadOnly, Disabled, NoIndex bool
 	Exclude                     []string
 }
 type mountView struct {
+	Upload            bool
 	Alias             string
 	Writable, Indexed bool
 	Capacity          [2]uint64
@@ -136,7 +138,7 @@ func (d *disk) describe(access string) ([]mountView, bool) {
 	for _, m := range d.mounts {
 		w := access == "write" && !m.ro
 		canWrite = canWrite || w
-		out = append(out, mountView{m.alias, w, !m.skipIndex, capacity(m.base)})
+		out = append(out, mountView{false, m.alias, w, !m.skipIndex, capacity(m.base)})
 	}
 	return out, canWrite
 }

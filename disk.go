@@ -44,6 +44,7 @@ type catalog struct {
 	Trash map[string]share
 }
 type disk struct {
+	resource                string
 	mounts                  []*disk
 	exclude                 []string
 	skipIndex               bool

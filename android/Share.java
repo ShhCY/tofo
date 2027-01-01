@@ -54,6 +54,7 @@ public final class Share extends Service {
         return "\n"+health+" · 已运行 "+(t/3600)+" 小时 "+(t/60%60)+" 分钟"+
             "\n最近访问　"+(last<=0?"暂无":android.text.format.DateFormat.format("MM-dd HH:mm:ss",last));
     }
+    private int pendingRequests;
     private boolean healthy(String endpoint){
         try(Socket socket=new Socket()){
             int port=new URI(endpoint).getPort();
@@ -66,6 +67,7 @@ public final class Share extends Service {
             String statusLine=resp.readLine();
             if(statusLine==null||!statusLine.startsWith("HTTP/1.1 204"))return false;
             for(String s=resp.readLine();s!=null&&!s.isEmpty();s=resp.readLine()){
+                if(s.toLowerCase(Locale.ROOT).startsWith("x-tofo-pending:"))pendingRequests=Integer.parseInt(s.substring(s.indexOf(':')+1).trim());
                 if(s.toLowerCase(Locale.ROOT).startsWith("x-last-access:"))last=Long.parseLong(s.substring(s.indexOf(':')+1).trim());
             }
             return true;
@@ -219,7 +221,9 @@ public final class Share extends Service {
             if(ok){
                 if(misses>0||retries>0)event("健康检查恢复正常");
                 misses=retries=0;
-                health="HTTP 与 HTTPS 正常";
+                String result=pendingRequests>0?"有访问请求，请打开「当前访问」":"HTTP 与 HTTPS 正常";
+                if(!result.equals(health))notifyStatus(pendingRequests>0?"有访问请求":"正在共享",false);
+                health=result;
             }else{
                 event(health="服务检查失败 "+(++misses)+"/3");
                 if(Recovery.shouldRestart(misses)){

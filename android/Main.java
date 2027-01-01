@@ -92,6 +92,8 @@ public class Main extends Activity {
         setContentView(scroll);
         scroll.setOnApplyWindowInsetsListener((v,i)->{v.setPadding(0,i.getInsets(WindowInsets.Type.systemBars()).top,0,i.getInsets(WindowInsets.Type.systemBars()).bottom);return i;});
         prefs=getSharedPreferences("node",MODE_PRIVATE);
+        if(!prefs.contains("mountsBeforeAlpha2") && prefs.contains("mounts"))
+            prefs.edit().putString("mountsBeforeAlpha2",prefs.getString("mounts","[]")).commit();
         dir=prefs.getString("dir","");
         drop=prefs.getString("quick","");
         add(new TextView(this),"来去",26).setTextColor(0xffce9665);
@@ -103,7 +105,9 @@ public class Main extends Activity {
         open=button("开始来去",v->{
             if(!Share.local.isEmpty())startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Share.local)).addCategory(Intent.CATEGORY_BROWSABLE));
         });
-        stop=button("停止共享",v->{
+        button("当前访问",v->openLocal("access"));
+ button("所属空间",v->openLocal("belongs"));
+ stop=button("停止共享",v->{
             prefs.edit().putBoolean("wanted",false).commit();
             stopService(new Intent(this,Share.class));
         });
@@ -112,11 +116,11 @@ public class Main extends Activity {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Tofo",Share.lan));
             message("地址已复制");
         });
-        LinearLayout main=section("本机信息");
+        LinearLayout main=section("节点信息");
         add(new TextView(this),Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE,15);
         name=field("节点名称",prefs.getString("name",Build.MODEL));
         panel=main;
-        section("资源管理");
+        section("资源");
         folders=new Folders(this);
         quick=add(new TextView(this),"",14);
         controls.add(button("选择快传位置",v->pick(2)));
@@ -181,7 +185,11 @@ public class Main extends Activity {
             savePaths();
         }catch(Exception e){message("请选择本机存储中可读的子目录，暂不支持云盘。");}
     }
-    void startNode() {
+    void openLocal(String page){
+ if(Share.local.isEmpty()){message("请先启动服务");return;}
+ startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Share.local+"&page="+page)).addCategory(Intent.CATEGORY_BROWSABLE));
+ }
+ void startNode() {
         try {
             int p=Integer.parseInt(port.getText().toString()),a=Integer.parseInt(admin.getText().toString());
             if(a<1||p<1||a>65535||p>65535||a==p)throw new NumberFormatException();

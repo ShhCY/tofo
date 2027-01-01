@@ -69,6 +69,20 @@ func launch() {
 	name, _ := os.Hostname()
 	cfg := config{Name: name, Port: "8443", LocalPort: "8444", Alias: "共享文件", Bind: "0.0.0.0"}
 	readJSON(settings, &cfg)
+	if old, err := os.ReadFile(settings); err == nil {
+		backup := filepath.Join(dir, "client.before-alpha2.json")
+		if _, err = os.Stat(backup); os.IsNotExist(err) {
+			if writeAtomic(backup, old) != nil {
+				win.MessageBox(0, ptr("无法备份原配置，请检查配置目录权限"), ptr("来去"), win.MB_OK)
+				return
+			}
+		}
+	}
+	for i := range cfg.Mounts {
+		if cfg.Mounts[i].UID == "" {
+			cfg.Mounts[i].UID = token()
+		}
+	}
 	var window, device, root, drop, alias, port, admin, bind, ro, start, stop, open, lan, state, heading win.HWND
 	var controls []win.HWND
 	var child *exec.Cmd
@@ -122,7 +136,11 @@ func launch() {
 		win.SendMessage(h, win.BM_SETCHECK, value, 0)
 	}
 	capture := func() {
-		entries[current] = mountSpec{Dir: get(root), Alias: get(alias), ReadOnly: checked(ro), Disabled: checked(disabled), NoIndex: checked(skip), Exclude: strings.Split(get(exclude), ";")}
+		uid := entries[current].UID
+		if uid == "" || get(root) != entries[current].Dir {
+			uid = token()
+		}
+		entries[current] = mountSpec{UID: uid, Dir: get(root), Alias: get(alias), ReadOnly: checked(ro), Disabled: checked(disabled), NoIndex: checked(skip), Exclude: strings.Split(get(exclude), ";")}
 	}
 	render := func() {
 		entry := entries[current]
@@ -222,6 +240,10 @@ func launch() {
 			a := strings.Split(s[4:], ",")[0]
 			put(lan, a)
 			record("启动服务 " + a)
+		case s == "ACCESS pending":
+			put(state, "有访问请求，请打开「当前访问」")
+		case s == "ACCESS cleared":
+			put(state, "服务运行中")
 		case strings.HasPrefix(s, "READ "):
 			put(state, "服务运行中")
 		case strings.HasPrefix(s, "ID "): // Fingerprint is displayed in the local web workspace.
@@ -251,6 +273,16 @@ func launch() {
 		switch msg {
 		case win.WM_COMMAND:
 			switch uint16(w) {
+			case 24, 25:
+				if local != "" {
+					page := "access"
+					if uint16(w) == 25 {
+						page = "belongs"
+					}
+					win.ShellExecute(h, ptr("open"), ptr(local+"&page="+page), nil, nil, win.SW_SHOWNORMAL)
+				} else {
+					alert("请先启动服务")
+				}
 			case 21, 22, 23:
 				showTab(int(uint16(w)) - 21)
 			case 1:
@@ -392,9 +424,9 @@ func launch() {
 	lan = field("访问地址", "", 24, 122, 344)
 	win.SendMessage(lan, win.EM_SETREADONLY, 1, 0)
 	btn("复制", 468, 118, 95, 6)
-	btn("资源管理", 24, 170, 172, 21)
+	btn("资源", 24, 170, 172, 21)
 	btn("网络服务", 207, 170, 172, 22)
-	btn("本机信息", 390, 170, 172, 23)
+	btn("节点信息", 390, 170, 172, 23)
 	section = 2
 	offset = 62
 	label("Windows  ·  "+name, 24, 230, 500)
@@ -424,7 +456,9 @@ func launch() {
 	offset = 0
 	showTab(0)
 	label("启动时保存所有配置。运行时关闭窗口将收起到托盘。", 24, 538, 555)
-	btn("运行日志", 24, 586, 120, 7)
+	btn("运行日志", 24, 586, 105, 7)
+	btn("当前访问", 138, 586, 120, 24)
+	btn("所属空间", 268, 586, 120, 25)
 	btn("停止并退出", 420, 586, 143, 8)
 	controls = []win.HWND{device, port, admin, root, alias, drop, bind, ro, pick, clear, quickPick, prev, next, addRoot, disabled, skip, exclude}
 	render()

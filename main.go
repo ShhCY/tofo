@@ -230,6 +230,9 @@ func (n *node) route(local string) http.Handler {
 				http.Error(w, "HTTPS", 503)
 				return
 			}
+			n.acl.Lock()
+			w.Header().Set("X-Tofo-Pending", fmt.Sprint(n.pendingAccessLocked()))
+			n.acl.Unlock()
 			w.Header().Set("X-Last-Access", fmt.Sprint(n.lastRequest.Load()))
 			w.WriteHeader(204)
 			return
@@ -261,6 +264,14 @@ func (n *node) route(local string) http.Handler {
 		}
 		if strings.HasPrefix(op, "check-") {
 			n.check(w, r, op, local)
+			return
+		}
+		if strings.HasPrefix(op, "door-") {
+			n.doorAPI(w, r, op, local)
+			return
+		}
+		if strings.HasPrefix(op, "enroll-") {
+			n.enroll(w, r, op, local)
 			return
 		}
 		if strings.HasPrefix(op, "account-") {
@@ -300,6 +311,22 @@ func (n *node) route(local string) http.Handler {
 		own := false
 		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && r.Header.Get("X-Tofo-Peer") == "1" {
 			caller = fingerprint(r.TLS.PeerCertificates[0].Raw)
+			if op == "remote-edit" && post {
+				n.remoteAPI(w, r, caller)
+				return
+			}
+			if op == "offer" && post {
+				n.offer(w, r, caller, host)
+				return
+			}
+			if op == "ack" && post {
+				n.ack(w, r, caller)
+				return
+			}
+			if op == "handshake" && post {
+				n.handshake(w, r, caller, host)
+				return
+			}
 			if op == "knock" && post {
 				n.knock(w, r, caller, host)
 				return
@@ -307,6 +334,10 @@ func (n *node) route(local string) http.Handler {
 			p, ok := n.get(caller)
 			if !ok {
 				denied(w)
+				return
+			}
+			if op == "verify-node" && post {
+				reply(w, true)
 				return
 			}
 			if op == "roster" && !post {
@@ -317,7 +348,7 @@ func (n *node) route(local string) http.Handler {
 				n.recvPersonal(w, r, op, caller, proof)
 				return
 			}
-			if n.acl.bound() {
+			if n.acl.bound() || p.Access == "identity" {
 				denied(w)
 				return
 			}

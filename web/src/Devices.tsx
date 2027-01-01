@@ -57,7 +57,7 @@ export function Scan({ finish }: { finish: (s: string) => void }) {
         if (end) stop();
       })
       .catch(() => {
-        toast("摄像头不可用，请粘贴邀请");
+        toast("摄像头不可用，请手动输入");
         finish("");
       });
     return () => {
@@ -362,7 +362,7 @@ export function Devices({
       {Object.values(s.Pending).map((r) => (
         <Request key={r.Peer.ID} peer={r.Peer} refresh={refresh} />
       ))}
-      <div className="flex items-center gap-2 mb-4">
+      <details><summary>旧版节点连接</summary><div className="flex items-center gap-2 mb-4">
         <h2 className="truncate">{s.Group}</h2>
         <Button
           title="修改组名"
@@ -381,7 +381,7 @@ export function Devices({
           添加节点
         </Button>
       </div>
-      <div className="peerLine legend">
+      </details><div className="peerLine legend">
         <span>节点</span>
         <span>我能访问</span>
         <span>允许对方访问本机</span>

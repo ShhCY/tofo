@@ -21,6 +21,10 @@ final class Folders {
                     .put("ReadOnly",a.prefs.getBoolean("ro",false)));
             }
         }catch(JSONException error){entries=new JSONArray();a.message("无法读取共享配置，请重新选择");}
+        for(int i=0;i<entries.length();i++){
+            JSONObject it=entries.optJSONObject(i);
+            if(it!=null&&!it.has("UID"))try{it.put("UID",UUID.randomUUID().toString());}catch(JSONException err){a.message("资源标识保存失败");}
+        }
         a.add(new TextView(a),"资源",18);
         list=new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -43,7 +47,7 @@ final class Folders {
             .setItems(labels.toArray(new String[0]),(d,i)->{
                 if(i==0)activity.pick(1);
                 else new AlertDialog.Builder(activity).setTitle("共享存储根目录？")
-                    .setMessage("已获准读取目录的设备和持有只读口令的浏览器都能看到其中内容。请先排除私人文件夹。系统受限目录不会开放。")
+                    .setMessage("授权前请核对资源范围。请先排除私人文件夹。系统受限目录不会开放。")
                     .setNegativeButton("取消",null)
                     .setPositiveButton("设置范围",(x,y)->edit(-1,roots.get(i-1).getAbsolutePath(),true)).show();
             }).show();
@@ -120,7 +124,7 @@ final class Folders {
                 paths.put(trimmed);
             }
             try{
-                JSONObject item=new JSONObject().put("Alias",alias).put("Dir",dir).put("ReadOnly",ro.isChecked())
+                JSONObject item=new JSONObject().put("UID",old.optString("UID",UUID.randomUUID().toString())).put("Alias",alias).put("Dir",dir).put("ReadOnly",ro.isChecked())
                     .put("Disabled",!enabled.isChecked()).put("NoIndex",!index.isChecked()).put("Exclude",paths);
                 if(pos<0)entries.put(item);else entries.put(pos,item);
                 display();box.dismiss();

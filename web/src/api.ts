@@ -12,6 +12,7 @@ export const state = z.object({
   Me: peer,
   Owner: z.boolean(),
   Personal: z.boolean().optional(),
+  Visitor: z.boolean().optional(),
   Account: z.boolean().optional(),
   Peers: z.record(z.string(), peer).default({}),
   Group: z.string().default("只读访问"),
@@ -24,6 +25,7 @@ export type Peer = z.infer<typeof peer>;
 export type Info = {
   Mounts?: {
     Alias: string;
+    Upload?: boolean;
     Writable: boolean;
     Indexed: boolean;
     Capacity: number[];

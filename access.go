@@ -24,6 +24,15 @@ type membership struct {
 	Grants map[string]string
 }
 type room struct {
+	Participants map[string]bool
+	Blocked      map[string]bool
+	PeerOwners   map[string]string
+	Defaults     map[string]string
+	Recipient    string
+	Detached     bool
+	Deleted      bool
+	Ack          map[string]int64
+
 	Source              string
 	Version, ValidUntil int64
 	Epoch               map[string]string
@@ -36,6 +45,13 @@ type room struct {
 	Until               int64
 }
 type registry struct {
+	Pending   map[string]string
+	Owners    map[string]string
+	IDs       map[string]string
+	Migration bool
+	Binding   *binding
+	Trusted   map[string]grant
+
 	Admin     string
 	Rooms     map[string]*room
 	Terminals map[string]string
@@ -69,6 +85,10 @@ func (a *accessDB) stopAccess(space, account, terminal string) {
 }
 
 type accessDB struct {
+	requests map[string]*door
+	codes    map[string]*enrollment
+	nearby   map[string]peer
+
 	flights map[string]flight
 	sync.Mutex
 	db *sql.DB
@@ -85,7 +105,7 @@ func openAccess(home string) *accessDB {
 	db.SetMaxOpenConns(1)
 	_, e = db.Exec("CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY, body BLOB NOT NULL)")
 	must(e)
-	a := &accessDB{flights: map[string]flight{}, routes: map[string]map[string]string{}, db: db, registry: registry{"", map[string]*room{}, map[string]string{}, map[string]bool{}}, active: map[string]visit{}, challenges: map[string]int64{}, checks: map[string]*checkRun{}}
+	a := &accessDB{flights: map[string]flight{}, routes: map[string]map[string]string{}, db: db, registry: registry{Rooms: map[string]*room{}, Terminals: map[string]string{}, Revoked: map[string]bool{}}, active: map[string]visit{}, challenges: map[string]int64{}, checks: map[string]*checkRun{}}
 	var b []byte
 	e = db.QueryRow("SELECT body FROM policy WHERE id=1").Scan(&b)
 	if e == nil {
@@ -123,7 +143,7 @@ func verifyKey(pub, msg, sig string) bool {
 	return ecdsa.Verify(&ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, h[:], new(big.Int).SetBytes(s[:32]), new(big.Int).SetBytes(s[32:]))
 }
 
-type accountInput struct{ Account, Terminal, Name, Cert, Proof, Nonce, Space, Member, Resource, Mode, Code string }
+type accountInput struct{ Account, Terminal, Name, Cert, Proof, Nonce, Space, Member, Resource, Mode, Code, Bind, Signature string }
 
 func (n *node) localControl(r *http.Request, local string) bool {
 	if local == "" {
@@ -150,7 +170,7 @@ func (n *node) resources() []*disk {
 	}
 	return n.store.mounts
 }
-func resourceID(d *disk) string { return fingerprint([]byte(d.base + "\x00" + d.alias)) }
+func resourceID(d *disk) string { return d.resource }
 func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string) {
 	a := n.acl
 	now := time.Now().Unix()
@@ -177,7 +197,41 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 		}
 	}
 	v, ok := a.active[key]
+	if strings.HasPrefix(v.Account, "guest-") {
+		ok = false
+	}
 	ok = ok && now < v.Until && !a.Revoked[v.Terminal]
+	if op == "preview" {
+		if addr, tail, ok := strings.Cut(in.Code, "/#join="); ok {
+			id, code, _ := strings.Cut(tail, ".")
+			if id != n.me.ID {
+				if !okSession(a, key) || !validURL(addr) || len(id) != 64 || len(code) != 40 {
+					denied(w)
+					return
+				}
+				a.Unlock()
+				var preview map[string]any
+				success := n.contact(r.Context(), peer{ID: id, Addr: addr}, "account-preview", map[string]string{"Code": code}, &preview)
+				a.Lock()
+				if success {
+					reply(w, preview)
+				} else {
+					bad(w, "邀请失效或签发节点不可达")
+				}
+				return
+			}
+			in.Code = code
+		}
+
+		for _, s := range a.Rooms {
+			if match(s.Invite, in.Code) && s.Until > now && !s.Deleted {
+				reply(w, n.invitation(s))
+				return
+			}
+		}
+		bad(w, "邀请已失效")
+		return
+	}
 	if op == "challenge" {
 		for id, t := range a.challenges {
 			if t <= now {
@@ -202,13 +256,13 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 			return
 		}
 		v = visit{in.Account, in.Terminal, "", in.Name, now + 43200}
-		if a.Admin == "" {
-			if !ctrl {
-				bad(w, "请先从本机客户端绑定管理账号")
-				return
-			}
+		if a.Admin == "" && ctrl && in.Bind != "no" && in.Code == "" {
+
 			a.Admin = v.Account
-			a.Rooms["personal"] = newRoom("个人空间", v)
+			a.Rooms["personal"] = newRoom("我的空间", v)
+		}
+		if ctrl && a.Admin == v.Account && in.Bind != "no" && verifyKey(in.Terminal, "tofo-node-v2:"+n.me.ID, in.Signature) {
+			a.Binding = &binding{v.Account, in.Terminal, in.Cert, in.Signature}
 		}
 		if a.Admin == v.Account {
 			v.Space = "personal"
@@ -220,24 +274,34 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 				}
 			}
 		}
-		if v.Space == "" && in.Code == "" {
-			bad(w, "需要空间邀请码")
-			return
-		}
+
 		if in.Code != "" {
 			found := false
-			for _, s := range a.Rooms {
-				if match(s.Invite, in.Code) && s.Until > now && s.Members[v.Account] == nil {
-					s.Requests[v.Account] = v.Name
+			for id, s := range a.Rooms {
+				if !s.Deleted && (s.Recipient == "" || s.Recipient == v.Account) && match(s.Invite, in.Code) && s.Until > now && s.Members[v.Account] == nil {
+					if s.Recipient != "" {
+						s.add(v.Account, v.Name)
+						v.Space = id
+						s.Version++
+					} else {
+						s.Requests[v.Account] = v.Name
+					}
 					s.Invite = ""
 					found = true
 					break
 				}
 			}
 			if !found {
+				a.registry = registry{}
+				must(json.Unmarshal(old, &a.registry))
 				bad(w, "邀请无效或已过期")
 				return
 			}
+		}
+		if prev, found := a.active[key]; found {
+			a.stopAccess("", prev.Account, prev.Terminal)
+			delete(a.active, key)
+			delete(a.routes, key)
 		}
 		a.Terminals[v.Terminal] = v.Account
 		if !a.save(old) {
@@ -249,7 +313,7 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 		a.routes[key] = map[string]string{}
 		http.SetCookie(w, &http.Cookie{Name: cookie(local), Value: key, Path: "/", HttpOnly: true, Secure: local == "", SameSite: http.SameSiteStrictMode})
 		targets := []string{}
-		if v.Account == a.Admin {
+		if v.Account != "" {
 			for id := range n.paired() {
 				targets = append(targets, id)
 			}
@@ -264,6 +328,46 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 	admin := v.Account == a.Admin
 	s := a.Rooms[in.Space]
 	switch op {
+	case "remote":
+		n.editVia(w, r, v, in)
+		return
+	case "join":
+		if admin && strings.Contains(in.Code, "/#join=") && !strings.Contains(in.Code, "/#join="+n.me.ID+".") {
+			a.Unlock()
+			ok := n.remoteJoin(r.Context(), in.Code, v.Name)
+			a.Lock()
+			if !ok {
+				bad(w, "邀请失效或签发节点暂不可达")
+				return
+			}
+			reply(w, true)
+			return
+		}
+		if _, tail, ok := strings.Cut(in.Code, "/#join="+n.me.ID+"."); ok {
+			in.Code = tail
+		}
+
+		for id, x := range a.Rooms {
+			if match(x.Invite, in.Code) && x.Until > now && !x.Deleted && x.Members[v.Account] == nil && (x.Recipient == "" || x.Recipient == v.Account) {
+				if x.Recipient != "" {
+					x.add(v.Account, v.Name)
+					v.Space = id
+					a.active[key] = v
+					x.Version++
+				} else {
+					x.Requests[v.Account] = v.Name
+				}
+				x.Invite = ""
+				if !a.save(old) {
+					bad(w, "无法保存申请")
+					return
+				}
+				reply(w, true)
+				return
+			}
+		}
+		bad(w, "邀请已失效或指定了其他账号")
+		return
 	case "import":
 		if !admin || len(in.Code) != 104 {
 			denied(w)
@@ -279,7 +383,7 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 		reply(w, true)
 		return
 	case "delegate":
-		if !admin || a.routes[key] == nil {
+		if a.routes[key] == nil {
 			denied(w)
 			return
 		}
@@ -287,22 +391,34 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 			denied(w)
 			return
 		}
-		d := delegation{v.Account, v.Terminal, in.Cert, in.Proof, n.me.ID, in.Member, v.Until}
+		space := in.Space
+		if space == "" {
+			space = "personal"
+		}
+		room := a.Rooms[space]
+		if room == nil || room.Members[v.Account] == nil || !a.canRoute(room, space, in.Member, v.Account) {
+			denied(w)
+			return
+		}
+		d := delegation{v.Account, v.Terminal, in.Cert, in.Proof, n.me.ID, in.Member, v.Until, space, room.Epoch[v.Account]}
 		if !d.valid() {
 			denied(w)
 			return
 		}
 		raw, _ := json.Marshal(d)
-		a.routes[key][in.Member] = base64.RawURLEncoding.EncodeToString(raw)
+		a.routes[key][space+in.Member] = base64.RawURLEncoding.EncodeToString(raw)
 		reply(w, true)
 		return
 	case "profile":
 		spaces := map[string]*room{}
 		for id, x := range a.Rooms {
-			if admin {
+			if x.Deleted {
+				continue
+			}
+			if admin && x.Members[v.Account] != nil {
 				spaces[id] = x
 			} else if m := x.Members[v.Account]; m != nil {
-				spaces[id] = &room{Name: x.Name, Paused: x.Paused, Members: map[string]*membership{v.Account: m}}
+				spaces[id] = &room{Name: x.Name, Paused: x.Paused, Members: map[string]*membership{v.Account: m}, Epoch: map[string]string{v.Account: x.Epoch[v.Account]}, Source: x.Source, ValidUntil: x.ValidUntil}
 			}
 		}
 		terms := []string{}
@@ -317,13 +433,57 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 				resources = append(resources, map[string]any{"Name": d.alias, "ID": resourceID(d), "ReadOnly": d.ro})
 			}
 		}
-		reply(w, map[string]any{"Me": v, "Admin": admin, "Rooms": spaces, "Resources": resources, "Terminals": terms, "Peers": n.adminPeers(admin), "Node": n.me.ID})
+		targets := map[string][]string{}
+		for sid, x := range spaces {
+			for id := range n.paired() {
+				if a.canRoute(x, sid, id, v.Account) {
+					targets[sid] = append(targets[sid], id)
+				}
+			}
+		}
+		n.mu.Lock()
+		address := n.urls[0]
+		n.mu.Unlock()
+		owners := map[string]string{}
+		pending := 0
+		if admin {
+			owners = a.Owners
+			pending = len(a.Pending)
+		}
+		reply(w, map[string]any{"Address": address, "Pending": pending, "Owners": owners, "Targets": targets, "Me": v, "Admin": admin, "Rooms": spaces, "Resources": resources, "Terminals": terms, "Peers": n.adminPeers(admin), "Node": n.me.ID})
 		return
-	case "switch":
-		if s == nil || s.Members[v.Account] == nil {
+	case "sync":
+		if !admin || s == nil || s.Source == "" {
 			denied(w)
 			return
 		}
+		source := s.Source
+		a.Unlock()
+		success := n.pullSpace(r.Context(), in.Space, source, false)
+		a.Lock()
+		if !success {
+			bad(w, "来源节点暂不可达")
+			return
+		}
+		reply(w, true)
+		return
+	case "quit":
+		if s == nil || admin || s.Source != "" || s.Members[v.Account] == nil {
+			denied(w)
+			return
+		}
+		s.Version++
+		a.stopAccess(in.Space, v.Account, "")
+		delete(s.Members, v.Account)
+		delete(s.Epoch, v.Account)
+		v.Space = ""
+		a.active[key] = v
+	case "switch":
+		if s == nil || s.Deleted || s.Members[v.Account] == nil {
+			denied(w)
+			return
+		}
+		a.stopAccess(v.Space, v.Account, v.Terminal)
 		v.Space = in.Space
 		a.active[key] = v
 		reply(w, true)
@@ -345,13 +505,20 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 			denied(w)
 			return
 		}
-		a.Rooms[token()] = newRoom(in.Name, v)
+		id := token()
+		a.Rooms[id] = newRoom(in.Name, v)
+		v.Space = id
+		a.active[key] = v
 	default:
-		if !admin || s == nil || in.Space == "personal" {
+		if !admin || s == nil || s.Members[v.Account] == nil || s.Deleted || in.Space == "personal" {
 			denied(w)
 			return
 		}
-		if s.Source != "" && op != "pause" && op != "authorize" && op != "leave" {
+		if s.Source != "" && s.ValidUntil <= now && op != "pause" && op != "detach" && op != "leave" {
+			bad(w, "授权已过期，请先同步空间")
+			return
+		}
+		if s.Source != "" && op != "pause" && op != "authorize" && op != "leave" && op != "associate" && op != "detach" {
 			denied(w)
 			return
 		}
@@ -359,6 +526,38 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 			s.Version++
 		}
 		switch op {
+		case "exclude":
+			if !s.Links[in.Member] {
+				denied(w)
+				return
+			}
+			if s.Blocked == nil {
+				s.Blocked = map[string]bool{}
+			}
+			s.Blocked[in.Member] = true
+		case "dissolve":
+			a.stopAccess(in.Space, "", "")
+			s.Deleted = true
+			s.Members = map[string]*membership{}
+			s.Epoch = nil
+			s.Defaults = nil
+			s.Invite = ""
+		case "associate", "detach":
+			if !n.validResource(in.Resource, in.Mode) {
+				denied(w)
+				return
+			}
+			if s.Defaults == nil {
+				s.Defaults = map[string]string{}
+			}
+			if op == "detach" {
+				a.stopAccess(in.Space, "", "")
+				s.detach(in.Resource)
+			} else {
+				s.Defaults[in.Resource] = in.Mode
+				s.Detached = false
+				a.stopAccess(in.Space, "", "")
+			}
 		case "leave":
 			if s.Source == "" {
 				denied(w)
@@ -381,8 +580,13 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 				a.stopAccess(in.Space, "", "")
 			}
 		case "invite-member":
+			if in.Member != "" && (len(in.Member) != 87 || s.Members[in.Member] != nil) {
+				bad(w, "请指定尚未加入的有效账号")
+				return
+			}
+			s.Recipient = in.Member
 			s.Invite = token()
-			s.Until = now + 600
+			s.Until = now + 86400
 		case "approve-member", "reject-member":
 			name, found := s.Requests[in.Member]
 			if !found {
@@ -412,13 +616,13 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 			}
 		case "authorize":
 			m := s.Members[in.Member]
-			if m == nil {
+			if m == nil || s.Members[a.Admin] == nil {
 				denied(w)
 				return
 			}
 			valid := false
 			for _, d := range n.resources() {
-				if resourceID(d) == in.Resource && (in.Mode == "" || in.Mode == "read" || in.Mode == "write" && !d.ro) {
+				if resourceID(d) == in.Resource && (in.Mode == "" || in.Mode == "read" || in.Mode == "deny" || (in.Mode == "write" || in.Mode == "upload") && !d.ro) {
 					valid = true
 				}
 			}
@@ -427,7 +631,18 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 				return
 			}
 			a.stopAccess(in.Space, in.Member, "")
-			m.Grants[in.Resource] = in.Mode
+			if s.Defaults == nil {
+				s.Defaults = map[string]string{}
+			}
+			if _, exists := s.Defaults[in.Resource]; !exists {
+				s.Defaults[in.Resource] = "deny"
+			}
+			s.Detached = false
+			if in.Mode == "" {
+				delete(m.Grants, in.Resource)
+			} else {
+				m.Grants[in.Resource] = in.Mode
+			}
 		default:
 			denied(w)
 			return
@@ -455,6 +670,10 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 		return false
 	}
 	if op == "logout" && r.Method == "POST" {
+		if strings.HasPrefix(v.Account, "guest-") {
+			http.SetCookie(w, &http.Cookie{Name: "tofoTrusted", Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+		}
+		a.stopAccess("", v.Account, v.Terminal)
 		delete(a.active, c.Value)
 		delete(a.routes, c.Value)
 		a.Unlock()
@@ -472,10 +691,27 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 	own := v.Account == a.Admin
 	view := &disk{mu: n.store.mu}
 	writable := map[string]bool{}
-	if s != nil && !s.Paused && (s.Source == "" || s.ValidUntil > time.Now().Unix()) && s.Members[v.Account] != nil && s.Members[a.Admin] != nil {
+	upload := map[string]bool{}
+	guest, temporary := a.Trusted[v.Account]
+	if temporary && guest.Until > time.Now().Unix() {
 		for _, d := range n.resources() {
-			mode := s.Members[v.Account].Grants[resourceID(d)]
-			if mode == "read" || mode == "write" || own && v.Space == "personal" {
+			if mode := guest.Modes[d.resource]; mode != "" {
+				view.mounts = append(view.mounts, d)
+				writable[d.alias] = mode == "write" && !d.ro
+			}
+		}
+	}
+
+	if s != nil && !s.Deleted && !s.Paused && (s.Source == "" || s.ValidUntil > time.Now().Unix()) && s.Members[v.Account] != nil && s.Members[a.Admin] != nil {
+		for _, d := range n.resources() {
+			mode := s.Defaults[d.resource]
+			if override := s.Members[v.Account].Grants[d.resource]; override != "" {
+				mode = override
+			}
+			if mode == "upload" && !d.ro {
+				upload[d.alias] = true
+			}
+			if mode == "upload" || mode == "read" || mode == "write" || own && v.Space == "personal" {
 				view.mounts = append(view.mounts, d)
 				writable[d.alias] = (own && v.Space == "personal" || mode == "write") && !d.ro
 			}
@@ -484,13 +720,13 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 	q := r.URL.Query()
 	targets := map[string]peer{}
 	proof := ""
-	if own && v.Space == "personal" && len(a.routes[c.Value]) != 0 {
+	if s != nil && !s.Paused && !s.Deleted && s.Members[v.Account] != nil && (s.Source == "" || s.ValidUntil > time.Now().Unix()) && len(a.routes[c.Value]) != 0 {
 		for id, p := range n.paired() {
-			if a.routes[c.Value][id] != "" {
+			if a.canRoute(s, v.Space, id, v.Account) && a.routes[c.Value][v.Space+id] != "" {
 				targets[id] = p
 			}
 		}
-		proof = a.routes[c.Value][q.Get("node")]
+		proof = a.routes[c.Value][v.Space+q.Get("node")]
 	}
 	if op != "state" && op != "info" {
 		id := token()
@@ -506,7 +742,7 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 	}
 	a.Unlock()
 	if op == "state" {
-		reply(w, map[string]any{"Owner": false, "Personal": own && v.Space == "personal", "Account": true, "Peers": targets, "Instance": n.instance + v.Space + v.Account, "Me": n.me})
+		reply(w, map[string]any{"Owner": false, "Personal": own && v.Space == "personal", "Account": !temporary, "Visitor": temporary, "Peers": targets, "Instance": n.instance + v.Space + v.Account, "Me": n.me})
 		return true
 	}
 	if id := q.Get("node"); id != "" && id != n.me.ID {
@@ -524,6 +760,7 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 		roots, _ := view.describe("read")
 		write := false
 		for i, x := range roots {
+			roots[i].Upload = upload[x.Alias]
 			roots[i].Writable = writable[x.Alias]
 			write = write || roots[i].Writable
 		}
@@ -552,6 +789,9 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 		return true
 	}
 	prefix, _, _ := strings.Cut(p, "/")
+	if op == "upload" && upload[prefix] {
+		writable[prefix] = true
+	}
 	switch op {
 	case "list", "scan", "file", "thumb", "poster", "compat":
 		if r.Method != "GET" {

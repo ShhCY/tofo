@@ -51,7 +51,15 @@ import {
 import { Button } from "./components/ui/button";
 import { collections, matches } from "./library";
 import { Devices, Overview, AddDevice } from "./Devices";
-import { Login, Spaces } from "./Account";
+import { Access } from "./Access";
+import {
+  Security,
+  Switcher,
+  forgetSession,
+  refreshRoutes,
+  Login,
+  Spaces,
+} from "./Account";
 import { Checks, checkID } from "./Checks";
 import { House, Star, History, Users, Activity, KeyRound } from "lucide-react";
 import "./style.css";
@@ -61,6 +69,9 @@ const nav = {
   favorites: ["收藏", Star],
   recent: ["最近", History],
   spaces: ["空间管理", Users],
+  security: ["账号与安全", KeyRound],
+  access: ["当前访问", Users],
+  belongs: ["所属空间", House],
   checks: ["后台运行检测", Activity],
   account: ["账号", KeyRound],
   quick: ["快传", Send],
@@ -153,6 +164,9 @@ function Workspace({
     "recent",
     "favorites",
     "spaces",
+    "security",
+    "access",
+    "belongs",
     "account",
     "checks",
   ].includes(page);
@@ -160,7 +174,11 @@ function Workspace({
     "tofo:" +
     s.Me.ID +
     ":" +
-    (s.Account ? s.Instance?.slice(40) : s.Owner ? "local" : "guest");
+    (s.Account || s.Visitor
+      ? s.Instance?.slice(40)
+      : s.Owner
+        ? "local"
+        : "guest");
   function saved(k: string): Item[] {
     return JSON.parse(localStorage.getItem(scope + k) || "[]");
   }
@@ -360,7 +378,14 @@ function Workspace({
       : meta?.Writable;
   }
   const writable = !missing && sources.length === 1 && canWrite(node, path),
-    canUpload = quick ? s.Owner || s.Personal : files && writable;
+    canUpload = quick
+      ? s.Owner || s.Personal
+      : files &&
+        (writable ||
+          (sources.length === 1 &&
+            !!info[node]?.Mounts?.some(
+              (m) => m.Upload && m.Alias === path.split("/")[0],
+            )));
   const loading = sources.some(
     (id) =>
       info[id] === undefined ||
@@ -512,6 +537,7 @@ function Workspace({
   const sidebar = (
     <aside>
       <Brand />
+      {s.Account && <Switcher />}
       <nav>
         {linkTo("home")}
         {linkTo("favorites")}
@@ -522,14 +548,7 @@ function Workspace({
         {linkTo("media")}
         {linkTo("docs")}
       </nav>
-      <div className="groupname">
-        节点
-        {s.Owner && (
-          <button title="添加节点" onClick={openAdd}>
-            <Plus />
-          </button>
-        )}
-      </div>
+      <div className="groupname">节点</div>
       <div className="nodeList">
         {ids.map((id) => {
           const Icon = peers[id].Mobile ? Smartphone : Monitor;
@@ -551,8 +570,14 @@ function Workspace({
       </div>
       <nav>
         <div className="groupname">工具</div>
-        {(!s.Account || s.Personal) && linkTo("quick")}{" "}
-        {s.Account && linkTo("spaces")}
+        {!s.Visitor && (!s.Account || s.Personal) && linkTo("quick")}{" "}
+        {s.Account && (
+          <>
+            {linkTo("spaces")}
+            {linkTo("security")}
+            <button onClick={logout}>切换账号</button>
+          </>
+        )}
         {s.Personal && linkTo("trash")}
       </nav>
       {s.Owner && (
@@ -560,6 +585,8 @@ function Workspace({
           <div className="groupname">管理</div>
           {linkTo("task")}
           {linkTo("trash")}
+          {linkTo("access")}
+          {linkTo("belongs")}
           {linkTo("devices")}
           {linkTo("account")}
           {linkTo("checks")}
@@ -570,7 +597,7 @@ function Workspace({
           <LogOut />
           退出登录
         </button>
-        <small>Tofo · 0.7.0 α1</small>
+        <small>Tofo · 0.7.0 α2</small>
       </footer>
     </aside>
   );
@@ -657,7 +684,11 @@ function Workspace({
         {busy && <div className="warn">{busy}，请保持网页打开</div>}
         {extra ? (
           <div className="dashboard">
-            {page === "spaces" ? (
+            {page === "security" && s.Account ? (
+              <Security />
+            ) : page === "access" || page === "belongs" ? (
+              s.Owner && <Access spaces={page === "belongs"} />
+            ) : page === "spaces" ? (
               <Spaces />
             ) : page === "account" ? (
               <Login local />
@@ -1055,8 +1086,11 @@ function Workspace({
                   (files || quick) &&
                   s.Owner &&
                   !ids.slice(1).length && (
-                    <button className="text-primary mt-4" onClick={openAdd}>
-                      配对另一个节点 →
+                    <button
+                      className="text-primary mt-4"
+                      onClick={() => go("account")}
+                    >
+                      登录账号以访问我的空间 →
                     </button>
                   )}
               </div>
@@ -1286,9 +1320,19 @@ function Workspace({
     </div>
   );
 }
-const owner = location.hash.startsWith("#owner=") ? location.hash.slice(7) : "",
+const owner = location.hash.startsWith("#owner=")
+    ? location.hash.slice(7).split("&")[0]
+    : "",
   invited = location.hash.startsWith("#pair=");
-if (owner) history.replaceState(null, "", location.pathname);
+if (owner)
+  history.replaceState(
+    null,
+    "",
+    location.pathname +
+      (location.hash.includes("&page=")
+        ? "#/?page=" + location.hash.split("&page=")[1]
+        : ""),
+  );
 function App() {
   const [s, set] = useState<State>(),
     [secret, enter] = useState(""),
@@ -1303,6 +1347,11 @@ function App() {
         await api("state", {}, undefined, controller.signal),
       );
       if (current !== latest.current) return;
+      if (next.Account && location.hash.startsWith("#join=")) {
+        sessionStorage.setItem("tofo.invitation", location.href);
+        location.hash = "/?page=spaces&action=join";
+        window.dispatchEvent(new Event("space-action"));
+      }
       set((old) => (JSON.stringify(old) === JSON.stringify(next) ? old : next));
     } catch (e) {
       if (current !== latest.current) return;
@@ -1323,13 +1372,23 @@ function App() {
     await refresh();
   }
   useEffect(() => {
-    if (owner) login(owner);
-    else refresh();
+    const receive = () => {
+      refresh();
+    };
+    window.addEventListener("tofo-login", receive);
+    if (owner) {
+      forgetSession();
+      login(owner);
+    } else refresh();
+    return () => window.removeEventListener("tofo-login", receive);
   }, []);
   useEffect(() => {
     if (s || location.hostname === "127.0.0.1") {
       const poll = () => {
-        if (!document.hidden) refresh();
+        if (!document.hidden) {
+          if (s?.Account) refreshRoutes().catch(() => {});
+          refresh();
+        }
       };
       const t = setInterval(poll, 4500);
       document.addEventListener("visibilitychange", poll);
@@ -1338,7 +1397,7 @@ function App() {
         document.removeEventListener("visibilitychange", poll);
       };
     }
-  }, [s?.Owner]);
+  }, [s?.Owner, s?.Account]);
   return (
     <>
       {s ? (
@@ -1348,6 +1407,8 @@ function App() {
           refresh={refresh}
           logout={async () => {
             await api("logout", {}, {});
+            forgetSession();
+            location.hash = "";
             latest.current++;
             set(undefined);
           }}

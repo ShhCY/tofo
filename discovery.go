@@ -41,8 +41,23 @@ func (n *node) discover(bind, port string) {
 			urls := append([]string{}, n.urls...)
 			count := len(n.cfg.Peers)
 			n.mu.Unlock()
-			if count > 0 {
+			n.acl.Lock()
+			tag := "-"
+			if n.acl.Binding != nil {
+				tag = discoveryTag(n.acl.Admin, time.Now().Unix()/300)
+			}
+			for k, x := range n.acl.codes {
+				if x.Until <= time.Now().Unix() {
+					delete(n.acl.codes, k)
+				}
+			}
+			announce := n.acl.Binding != nil || len(n.acl.codes) > 0
+			n.acl.Unlock()
+			if count > 0 || announce {
 				msg := []byte("Tofo/3 " + discoveryTag(n.me.ID, time.Now().Unix()/300) + " " + port)
+				if announce {
+					msg = []byte("Tofo/4 " + n.me.ID + "." + tag + " " + port)
+				}
 				for _, s := range urls {
 					ip, _, _ := net.SplitHostPort(strings.TrimPrefix(s, "https://"))
 					if !lan(net.ParseIP(ip)) || net.ParseIP(ip).IsLoopback() {
@@ -112,7 +127,7 @@ func (n *node) discover(bind, port string) {
 			continue
 		}
 		fields := strings.Fields(string(buf[:size]))
-		if len(fields) != 3 || fields[0] != "Tofo/3" {
+		if len(fields) != 3 || fields[0] != "Tofo/3" && fields[0] != "Tofo/4" {
 			continue
 		}
 		p, e := strconv.Atoi(fields[2])
@@ -123,6 +138,18 @@ func (n *node) discover(bind, port string) {
 		var peerID string
 		now := time.Now()
 		slot := now.Unix() / 300
+		if fields[0] == "Tofo/4" {
+			id, tag, _ := strings.Cut(fields[1], ".")
+			if len(id) == 64 && id != n.me.ID && now.Sub(recent[id]) > 5*time.Second {
+				select {
+				case pending <- struct{}{}:
+					recent[id] = now
+					n.jobs.Go(func() { defer func() { <-pending }(); n.observe(peer{ID: id, Addr: candidate}, tag) })
+				default:
+				}
+			}
+			continue
+		}
 		n.mu.Lock()
 		for id, known := range n.cfg.Peers {
 			if known.Addr == candidate || now.Sub(recent[id]) < 10*time.Second {
