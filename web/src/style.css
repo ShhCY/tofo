@@ -1,14 +1,14 @@
 @import "tailwindcss";
 @theme {
-  --color-primary: #c2410c;
+  --color-primary: #ce9665;
 }
 :root {
-  --ink: #242421;
-  --muted: #74746f;
-  --line: #ecece9;
-  --light: #f7f7f6;
-  --peach: #fff4e9;
-  --orange: #c2410c;
+  --ink: #efedeb;
+  --muted: #b6b1ac;
+  --line: #333334;
+  --light: #1c1c1e;
+  --peach: #34271e;
+  --orange: #ce9665;
   font:
     14px/1.55 Inter,
     "Segoe UI",
@@ -42,8 +42,8 @@ select {
 input,
 textarea,
 select {
-  background: white;
-  border: 1px solid #dfdfdc;
+  background: var(--light);
+  border: 1px solid #444447;
   border-radius: 9px;
   padding: 8px 12px;
   min-width: 0;
@@ -82,7 +82,7 @@ aside {
   position: fixed;
   inset: 0 auto 0 0;
   width: 238px;
-  background: #f8f8f7;
+  background: #141415;
   border-right: 1px solid var(--line);
   padding: 30px 16px 20px;
   display: flex;
@@ -109,7 +109,7 @@ aside {
 nav {
   margin: 32px 0 20px;
   padding-bottom: 20px;
-  border-bottom: 1px solid #e7e7e4;
+  border-bottom: 1px solid #333334;
 }
 nav button,
 .node,
@@ -118,7 +118,7 @@ footer button {
   align-items: center;
   gap: 13px;
   padding: 0 13px;
-  color: #535451;
+  color: #dedbd6;
   min-height: 42px;
   border-radius: 9px;
   width: 100%;
@@ -129,12 +129,12 @@ nav button:hover,
 .node:hover,
 footer button:hover,
 .actions > *:hover {
-  background: #eee;
+  background: #252526;
 }
 nav button.active,
 .node.active {
-  background: #ffecd9;
-  color: #ad3e0e;
+  background: #32271e;
+  color: #ce9665;
   font-weight: 600;
 }
 nav button.active svg {
@@ -198,7 +198,7 @@ main {
   margin-bottom: 28px;
 }
 .hero {
-  background: #fffbf6;
+  background: #201c18;
   border: 1px dashed #f8bd85;
   position: relative;
   width: 100%;
@@ -215,7 +215,7 @@ main {
 .hero:hover,
 .hero.over {
   background: var(--peach);
-  border-color: #f97316;
+  border-color: #ce9665;
 }
 .hero .stamp {
   background: #ffebd4;
@@ -297,7 +297,7 @@ main {
 }
 .switch {
   display: flex;
-  background: #f3f3f1;
+  background: #28282a;
   border-radius: 9px;
   padding: 3px;
 }
@@ -313,8 +313,8 @@ main {
   color: var(--muted);
 }
 .switch .chosen {
-  background: white;
-  color: #272824;
+  background: var(--light);
+  color: #dedede;
   box-shadow: 0 1px 4px #1515121c;
 }
 .row {
@@ -328,7 +328,7 @@ main {
   color: #646560;
 }
 .row:not(.labels):hover {
-  background: #fafaf9;
+  background: #171718;
 }
 .labels {
   font-size: 12px;
@@ -432,7 +432,7 @@ main {
   position: absolute;
   top: 8px;
   right: 8px;
-  background: #fffffff0;
+  background: #101011f0;
   border-radius: 8px;
 }
 .tiles .row > span {
@@ -455,7 +455,7 @@ main {
 }
 .empty h2 {
   font-weight: 500;
-  color: #53534e;
+  color: #cbcacc;
   margin-bottom: 5px;
 }
 .pair {
@@ -471,7 +471,7 @@ main {
 .devices article,
 .modal,
 .login form {
-  background: white;
+  background: var(--light);
   border: 1px solid var(--line);
   border-radius: 16px;
   padding: 24px;
@@ -515,7 +515,7 @@ main {
   width: 100%;
 }
 .login {
-  background: #f8f8f7;
+  background: #141415;
 }
 .login form {
   padding: 32px;
@@ -589,7 +589,7 @@ main {
   background: #8884;
 }
 .reader {
-  background: white;
+  background: var(--light);
   color: var(--ink);
   width: min(960px, 100%);
   height: 100%;
@@ -652,7 +652,7 @@ main {
 .pager {
   position: sticky;
   top: 0;
-  background: white;
+  background: var(--light);
   justify-content: center;
 }
 .pager button {
@@ -801,7 +801,7 @@ aside nav,
 aside nav + nav,
 aside .nodeList + nav,
 aside nav + .groupname {
-  border-top: 1px solid #e7e7e4;
+  border-top: 1px solid #333334;
 }
 aside .groupname {
   margin: 0;
@@ -836,7 +836,7 @@ aside footer {
   display: flex;
   align-items: center;
   padding: 3px;
-  background: #f3f3f1;
+  background: #28282a;
   border-radius: 10px;
 }
 .seg button {
@@ -851,7 +851,7 @@ aside footer {
 }
 .seg button[aria-pressed="true"] {
   color: var(--ink);
-  background: white;
+  background: var(--light);
   box-shadow: 0 1px 3px #0002;
   font-weight: 500;
 }
@@ -970,7 +970,7 @@ aside footer {
   place-items: center;
   width: 42px;
   height: 42px;
-  color: #515250;
+  color: #cbcacc;
   background: #f5f5f3;
   border-radius: 11px;
 }
@@ -1007,7 +1007,7 @@ aside footer {
   border-radius: 9px;
 }
 .overview progress::-webkit-progress-value {
-  background: #f97316;
+  background: #ce9665;
   border-radius: 9px;
 }
 .shortcuts {
@@ -1237,4 +1237,149 @@ aside footer {
 }
 .mountRow:hover {
   color: var(--orange);
+}
+:root {
+  color-scheme: dark;
+  --surface: #101011;
+  --accent: #ce9665;
+  --orange: var(--accent);
+}
+body,
+main,
+.app {
+  background: var(--surface);
+  color: var(--ink);
+}
+.brand span {
+  display: none;
+}
+aside nav {
+  margin: 14px 0 9px;
+  padding-bottom: 8px;
+}
+aside nav button,
+.node {
+  min-height: 36px;
+}
+.dashboard {
+  max-width: 1080px;
+  margin: 22px auto;
+}
+.welcome {
+  padding: clamp(26px, 6vw, 75px);
+  background:
+    linear-gradient(90deg, #101011ee, transparent 85%),
+    url("/sunset.webp") center/cover;
+  border-radius: 18px;
+}
+.welcome h1 {
+  margin: 24px 0 6px;
+  font-size: clamp(24px, 4vw, 42px);
+}
+.welcome button {
+  margin-top: 26px;
+}
+.shortcuts,
+.saved,
+.settings > div,
+.settings article > div,
+.settings h2,
+.settings h3 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.shortcuts {
+  margin: 20px 0 35px;
+}
+.shortcuts button,
+.saved button:first-child {
+  flex: 1;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.shortcuts button {
+  background: var(--light);
+  border-radius: 12px;
+  padding: clamp(10px, 2vw, 24px);
+  justify-content: center;
+}
+.shortcuts svg,
+.settings button,
+.saved span {
+  color: var(--accent);
+}
+.saved,
+.settings article {
+  padding: 15px 0;
+  border-bottom: 1px solid var(--line);
+}
+.settings {
+  margin: auto;
+  width: min(100%, 570px);
+  display: grid;
+  gap: 18px;
+  padding: 16px 0;
+  overflow-wrap: anywhere;
+}
+.settings h2,
+.settings h3 {
+  justify-content: flex-start;
+}
+.settings button {
+  padding: 9px 10px;
+}
+.settings small,
+.settings p {
+  color: var(--muted);
+}
+.settings button.primary,
+.primary {
+  background: var(--accent);
+  color: #151310;
+  border-radius: 9px;
+  padding: 12px 18px;
+  font-weight: 600;
+}
+.settings article > div {
+  margin: 8px 0;
+}
+.settings input,
+.settings select {
+  background: #161617;
+}
+.login {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+.welcomeLogin {
+  width: min(100%, 400px);
+}
+.login form {
+  padding: 14px;
+  box-shadow: none;
+  max-height: none;
+}
+.login .brand {
+  display: none;
+}
+.login details input {
+  margin: 14px 0;
+}
+.login .settings > svg {
+  margin: auto;
+}
+nav button:hover,
+.shortcuts button:hover,
+.saved:hover {
+  background: #29292b;
+}
+.bg-white {
+  background: var(--light);
 }

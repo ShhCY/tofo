@@ -1,0 +1,55 @@
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"time"
+)
+
+// A paired transport authenticates only its node. An account session additionally
+// needs a terminal signature addressed to this specific destination and ingress.
+type delegation struct {
+	Account, Terminal, Cert, Proof, Source, Target string
+	Until                                          int64
+}
+
+func (d delegation) valid() bool {
+	now := time.Now().Unix()
+	return d.Until > now && d.Until <= now+43260 && verifyKey(d.Account, "tofo-terminal-v1:"+d.Terminal, d.Cert) && verifyKey(d.Terminal, "tofo-personal-v1:"+d.Source+":"+d.Target+":"+strconv.FormatInt(d.Until, 10), d.Proof)
+}
+func (n *node) recvPersonal(w http.ResponseWriter, r *http.Request, op, caller, encoded string) {
+	raw, e := base64.RawURLEncoding.DecodeString(encoded)
+	var d delegation
+	if e != nil || len(raw) > 2048 || json.Unmarshal(raw, &d) != nil || d.Source != caller || d.Target != n.me.ID || !d.valid() {
+		denied(w)
+		return
+	}
+	a := n.acl
+	a.Lock()
+	if a.Admin != d.Account || a.Revoked[d.Terminal] {
+		a.Unlock()
+		denied(w)
+		return
+	}
+	// This single request cannot establish a reusable browser session.
+	key := token()
+	a.active[key] = visit{d.Account, d.Terminal, "personal", "", d.Until}
+	a.Unlock()
+	defer func() { a.Lock(); delete(a.active, key); a.Unlock() }()
+	r.Header.Del("Cookie")
+	r.AddCookie(&http.Cookie{Name: cookie(""), Value: key})
+	if !n.accountFile(w, r, op, "") {
+		denied(w)
+	}
+}
+func (n *node) paired() map[string]peer {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p := map[string]peer{}
+	for id, v := range n.cfg.Peers {
+		p[id] = v
+	}
+	return p
+}

@@ -62,11 +62,30 @@ public class Main extends Activity {
         int selected=options.indexOf(prefs.getString("bind",""));
         if(selected>0)network.setSelection(selected);
     }
+    LinearLayout section(String title) {
+        LinearLayout parent=panel;
+        LinearLayout content=new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(10),0,dp(10),dp(14));
+        content.setVisibility(View.GONE);
+        Button label=button(title+"    ＋",v->{
+            boolean expand=content.getVisibility()!=View.VISIBLE;
+            content.setVisibility(expand?View.VISIBLE:View.GONE);
+            ((Button)v).setText(title+(expand?"    −":"    ＋"));
+        });
+        label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+        label.setBackgroundColor(0xff202022);
+        label.setPadding(dp(16),0,dp(16),0);
+        parent.addView(content);
+        panel=content;
+        return parent;
+    }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         ScrollView scroll=new ScrollView(this);
         panel=new LinearLayout(this);
+        scroll.setBackgroundColor(0xff101011);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(dp(22),dp(20),dp(22),dp(40));
         scroll.addView(panel);
@@ -75,13 +94,13 @@ public class Main extends Activity {
         prefs=getSharedPreferences("node",MODE_PRIVATE);
         dir=prefs.getString("dir","");
         drop=prefs.getString("quick","");
-        add(new TextView(this),"来去 Tofo",26).setTextColor(0xffc2410c);
+        add(new TextView(this),"来去",26).setTextColor(0xffce9665);
         state=add(new TextView(this),"",15);
         state.setTextIsSelectable(true);
         start=button("启动共享",v->startNode());
-        start.setBackgroundColor(0xffc2410c);
-        start.setTextColor(0xffffffff);
-        open=button("打开工作区 · 配对与二维码",v->{
+        start.setBackgroundColor(0xffce9665);
+        start.setTextColor(0xff151310);
+        open=button("开始来去",v->{
             if(!Share.local.isEmpty())startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Share.local)).addCategory(Intent.CATEGORY_BROWSABLE));
         });
         stop=button("停止共享",v->{
@@ -93,6 +112,17 @@ public class Main extends Activity {
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Tofo",Share.lan));
             message("地址已复制");
         });
+        LinearLayout main=section("本机信息");
+        add(new TextView(this),Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE,15);
+        name=field("节点名称",prefs.getString("name",Build.MODEL));
+        panel=main;
+        section("资源管理");
+        folders=new Folders(this);
+        quick=add(new TextView(this),"",14);
+        controls.add(button("选择快传位置",v->pick(2)));
+        controls.add(button("恢复默认快传位置",v->{drop="";savePaths();}));
+        panel=main;
+        section("后台运行");
         keep=add(new CheckBox(this),"熄屏时保持连接（增加耗电）",16);
         keep.setChecked(prefs.getBoolean("keep",true));
         controls.add(keep);
@@ -102,11 +132,8 @@ public class Main extends Activity {
         power=new PowerAccess(this);
         add(new TextView(this),"一加等机型若熄屏断线，请在应用信息中允许后台活动，检查自启动和电池限制。",14);
         button("系统应用信息",v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        name=field("设备名称",prefs.getString("name",Build.MODEL));
-        folders=new Folders(this);
-        quick=add(new TextView(this),"",14);
-        controls.add(button("选择快传位置",v->pick(2)));
-        controls.add(button("恢复默认快传位置",v->{drop="";savePaths();}));
+        panel=main;
+        section("网络服务");
         add(new TextView(this),"网络接口",14);
         network=new Spinner(this);
         panel.addView(network);
@@ -115,8 +142,8 @@ public class Main extends Activity {
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         admin=field("本机管理端口 · 仅限本机",prefs.getString("admin","8444"));
         admin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        add(new TextView(this),"最近运行日志",16);
-        button("查看日志",v->new AlertDialog.Builder(this).setMessage(prefs.getString("events","暂无日志")).setPositiveButton("关闭",null).show());
+        panel=main;
+        button("运行日志",v->new AlertDialog.Builder(this).setMessage(prefs.getString("events","暂无日志")).setPositiveButton("关闭",null).show());
         savePaths();
     }
     void savePaths() {
@@ -174,7 +201,7 @@ public class Main extends Activity {
         state.setText(Share.status+Share.diagnostics());
         folders.enabled(!Share.running);
         for(View v:controls)v.setEnabled(!Share.running);
-        start.setEnabled(!Share.running);
+        start.setVisibility(Share.running?View.GONE:View.VISIBLE);stop.setVisibility(Share.running?View.VISIBLE:View.GONE);
         open.setEnabled(!Share.local.isEmpty());
         stop.setEnabled(Share.running);
         timer.postDelayed(this,600);

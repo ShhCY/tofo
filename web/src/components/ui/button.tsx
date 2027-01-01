@@ -7,9 +7,9 @@ const variants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-white hover:brightness-95",
-        outline: "border border-stone-200 bg-white hover:bg-stone-50",
-        ghost: "hover:bg-stone-100",
+        default: "bg-primary text-black hover:brightness-95",
+        outline: "border border-stone-200 bg-transparent hover:bg-stone-800",
+        ghost: "hover:bg-stone-800",
       },
       size: { default: "px-4 h-10", sm: "px-3 h-9", icon: "size-9" },
     },

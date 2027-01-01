@@ -35,7 +35,7 @@ final class PowerAccess implements ServiceConnection {
         return activity.getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(activity.getPackageName());
     }
     void update(){
-        battery.setText(exempt()?"已允许后台耗电 · 管理":"允许后台耗电");
+        battery.setText(exempt()?"电池优化 · 已豁免":"电池优化 · 未豁免");
         advanced.setText(exempt()?"Shizuku · 移除电池豁免":"Shizuku · 申请电池豁免");
     }
     private void openBattery(){

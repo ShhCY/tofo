@@ -220,7 +220,7 @@ export default function Preview({
             <p className="mb-4">
               {k === "file"
                 ? "此格式暂不支持预览"
-                : "无法预览，请检查文件大小、格式或来源设备"}
+                : "无法预览，请检查文件大小、格式或来源节点"}
             </p>
             <Button asChild>
               <a href={link(x, "file", "1")}>下载原文件</a>
@@ -259,6 +259,15 @@ export default function Preview({
                   Math.abs(e.clientX - start.current) > 70
                 )
                   step(e.clientX > start.current ? -1 : 1);
+                else if (
+                  z === 1 &&
+                  m.size === 1 &&
+                  Math.abs(e.clientX - start.current) < 6
+                ) {
+                  const b = e.currentTarget.getBoundingClientRect(),
+                    f = (e.clientX - b.left) / b.width;
+                  if (f < 0.23 || f > 0.77) step(f < 0.23 ? -1 : 1);
+                }
                 start.current = 0;
                 m.delete(e.pointerId);
               }}

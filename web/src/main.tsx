@@ -1,3 +1,4 @@
+import { Deposit, ticket, Receive } from "./Inbox";
 import { VideoPoster } from "./Video";
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
@@ -50,25 +51,34 @@ import {
 import { Button } from "./components/ui/button";
 import { collections, matches } from "./library";
 import { Devices, Overview, AddDevice } from "./Devices";
+import { Login, Spaces } from "./Account";
+import { Checks, checkID } from "./Checks";
+import { House, Star, History, Users, Activity, KeyRound } from "lucide-react";
 import "./style.css";
 const Preview = lazy(() => import("./Preview"));
 const nav = {
+  home: ["首页", House],
+  favorites: ["收藏", Star],
+  recent: ["最近", History],
+  spaces: ["空间管理", Users],
+  checks: ["后台运行检测", Activity],
+  account: ["账号", KeyRound],
   quick: ["快传", Send],
-  device: ["设备概览", Monitor],
+  device: ["节点概览", Monitor],
   files: ["文件", Folder],
   photo: ["相册", Images],
   media: ["影音", Clapperboard],
   docs: ["文档", FileText],
   task: ["传输任务", ArrowRightLeft],
   trash: ["回收站", Trash2],
-  devices: ["设备管理", MonitorSmartphone],
+  devices: ["节点管理", MonitorSmartphone],
 } as const;
 type Page = keyof typeof nav;
 function Brand() {
   return (
     <div className="brand">
       <img src="/logo.svg" width="34" alt="" />
-      来去 <span>Tofo</span>
+      来去
     </div>
   );
 }
@@ -125,7 +135,7 @@ function Workspace({
     selected = params.get("node") || "",
     node = Object.hasOwn(peers, selected) ? selected : me;
   const page = (
-    Object.hasOwn(nav, params.get("page") || "") ? params.get("page") : "files"
+    Object.hasOwn(nav, params.get("page") || "") ? params.get("page") : "home"
   ) as Page;
   const path = params.get("path") || "",
     files = page === "files",
@@ -138,6 +148,28 @@ function Workspace({
     inside = category && params.has("folder"),
     flat = category && params.has("all"),
     folders = category && !inside && !flat;
+  const extra = [
+    "home",
+    "recent",
+    "favorites",
+    "spaces",
+    "account",
+    "checks",
+  ].includes(page);
+  const scope =
+    "tofo:" +
+    s.Me.ID +
+    ":" +
+    (s.Account ? s.Instance?.slice(40) : s.Owner ? "local" : "guest");
+  function saved(k: string): Item[] {
+    return JSON.parse(localStorage.getItem(scope + k) || "[]");
+  }
+  function mark(k: string, x: Item) {
+    const old = saved(k),
+      next = old.filter((t) => t.Path !== x.Path || t.node !== x.node);
+    if (k === "recent" || old.length === next.length) next.unshift(x);
+    localStorage.setItem(scope + k, JSON.stringify(next.slice(0, 200)));
+  }
   const [mount, chooseMount] = useState("");
   const [adding, add] = useState(false),
     [limit, showMore] = useState(80);
@@ -244,7 +276,7 @@ function Workspace({
     .join("");
   useEffect(() => {
     let live = true;
-    if (manage || overview) return;
+    if (extra || manage || overview) return;
     const fresh = manual.current;
     manual.current = false;
     const controllers = new Map<string, AbortController>();
@@ -328,7 +360,7 @@ function Workspace({
       : meta?.Writable;
   }
   const writable = !missing && sources.length === 1 && canWrite(node, path),
-    canUpload = quick ? s.Owner : files && writable;
+    canUpload = quick ? s.Owner || s.Personal : files && writable;
   const loading = sources.some(
     (id) =>
       info[id] === undefined ||
@@ -400,7 +432,10 @@ function Workspace({
     if (folders) return go(page, x.node, x.Path, "folder");
     if (trash || task) return more(x);
     if (x.Dir) go("files", x.node, x.Path);
-    else view(x);
+    else {
+      mark("recent", x);
+      view(x);
+    }
   }
   function more(x: Item) {
     menu(x);
@@ -429,7 +464,7 @@ function Workspace({
           {
             publish: "已添加引用，获准成员可读取此文件",
             delete: "已移至回收站",
-            copy: "目标设备已接收任务",
+            copy: "目标节点已接收任务",
           } as Record<string, string>
         )[op] || "操作成功",
       );
@@ -450,7 +485,7 @@ function Workspace({
     : filter
       ? "没有匹配的文件"
       : files && !sources.some((id) => info[id]?.Shared)
-        ? "暂无共享目录"
+        ? "暂无资源"
         : quick
           ? "还没有快传文件"
           : trash
@@ -478,6 +513,9 @@ function Workspace({
     <aside>
       <Brand />
       <nav>
+        {linkTo("home")}
+        {linkTo("favorites")}
+        {linkTo("recent")}
         <div className="groupname">内容</div>
         {linkTo("files")}
         {linkTo("photo")}
@@ -485,9 +523,9 @@ function Workspace({
         {linkTo("docs")}
       </nav>
       <div className="groupname">
-        设备
+        节点
         {s.Owner && (
-          <button title="添加设备" onClick={openAdd}>
+          <button title="添加节点" onClick={openAdd}>
             <Plus />
           </button>
         )}
@@ -513,7 +551,9 @@ function Workspace({
       </div>
       <nav>
         <div className="groupname">工具</div>
-        {linkTo("quick")}
+        {(!s.Account || s.Personal) && linkTo("quick")}{" "}
+        {s.Account && linkTo("spaces")}
+        {s.Personal && linkTo("trash")}
       </nav>
       {s.Owner && (
         <nav>
@@ -521,6 +561,8 @@ function Workspace({
           {linkTo("task")}
           {linkTo("trash")}
           {linkTo("devices")}
+          {linkTo("account")}
+          {linkTo("checks")}
         </nav>
       )}
       <footer>
@@ -528,7 +570,7 @@ function Workspace({
           <LogOut />
           退出登录
         </button>
-        <small>Tofo · v0.3</small>
+        <small>Tofo · 0.7.0 α1</small>
       </footer>
     </aside>
   );
@@ -573,7 +615,7 @@ function Workspace({
           </Button>
           <h1>{nav[page][0]}</h1>
           <div className="flex-1" />
-          {!manage && (
+          {!extra && !manage && (
             <Button
               size="icon"
               variant="ghost"
@@ -609,17 +651,65 @@ function Workspace({
         </header>
         {pending > 0 && !manage && (
           <button className="warn" onClick={() => go("devices")}>
-            有 {pending} 个设备请求配对，前往确认 →
+            有 {pending} 个节点请求配对，前往确认 →
           </button>
         )}
         {busy && <div className="warn">{busy}，请保持网页打开</div>}
-        {overview ? (
+        {extra ? (
+          <div className="dashboard">
+            {page === "spaces" ? (
+              <Spaces />
+            ) : page === "account" ? (
+              <Login local />
+            ) : page === "checks" ? (
+              <Checks />
+            ) : (
+              <>
+                {page === "home" && (
+                  <>
+                    <section className="welcome">
+                      <img width="62" src="/logo.svg" />
+                      <h1>{s.Me.Name}</h1>
+                      <div>{ids.filter((i) => info[i]).length} 个节点在线</div>
+                      <button
+                        className="primary"
+                        onClick={() => go("files", me)}
+                      >
+                        浏览资源 →
+                      </button>
+                    </section>
+                    <div className="shortcuts">
+                      {linkTo("photo")}
+                      {linkTo("media")}
+                      {linkTo("docs")}
+                    </div>
+                    <h2>最近打开</h2>
+                  </>
+                )}
+                {saved(page === "favorites" ? "favorites" : "recent").length ===
+                  0 && <p className="hint">暂无记录</p>}
+                {saved(page === "favorites" ? "favorites" : "recent").map(
+                  (x) => (
+                    <div className="saved" key={x.node + x.Path}>
+                      <button onClick={() => open(x)}>{x.Name}</button>
+                      <span>{peers[x.node]?.Name}</span>
+                      <button onClick={() => more(x)}>
+                        <Ellipsis />
+                      </button>
+                    </div>
+                  ),
+                )}
+              </>
+            )}
+          </div>
+        ) : overview ? (
           <Overview id={selected} go={go} s={s} info={info} refresh={reload} />
         ) : manage ? (
           <Devices s={s} info={info} refresh={reload} go={go} add={openAdd} />
         ) : (
           <>
-            {quick && s.Owner && (
+            {quick && s.Owner && <Receive />}
+            {quick && (s.Owner || s.Personal) && (
               <button
                 className={"hero " + (drag ? "over" : "")}
                 onClick={() => input.current?.click()}
@@ -628,7 +718,7 @@ function Workspace({
                   <Send />
                 </div>
                 <div>
-                  <h2>拖入文件，分享给已配对设备</h2>
+                  <h2>拖入文件，添加到本机快传区</h2>
                   <p>
                     副本保存在 {s.Me.Name}
                     ，可随时撤回。已有文件也可从「文件」添加。
@@ -676,7 +766,7 @@ function Workspace({
             )}
             {files && (selected || path) && (
               <div className="crumb">
-                <button onClick={() => go("files")}>全部设备</button>
+                <button onClick={() => go("files")}>全部节点</button>
                 <ChevronRight />
                 <button onClick={() => go("files", node)}>
                   <HardDrive />
@@ -717,13 +807,13 @@ function Workspace({
             <div className="toolbar">
               {!inside && !path && (
                 <select
-                  aria-label="来源设备"
+                  aria-label="来源节点"
                   value={selected}
                   onChange={(e) =>
                     go(page, e.target.value, "", flat ? "all" : "")
                   }
                 >
-                  <option value="">全部设备</option>
+                  <option value="">全部节点</option>
                   {ids.map((id) => (
                     <option key={id} value={id}>
                       {device(id)}
@@ -780,7 +870,7 @@ function Workspace({
             {!grid && !folders && (
               <div className="row labels">
                 <span>名称 · {filtered.length}</span>
-                <span>来源设备</span>
+                <span>来源节点</span>
                 <span>大小</span>
                 <span>
                   {task
@@ -956,9 +1046,9 @@ function Workspace({
                   {loading
                     ? ""
                     : files && !sources.some((id) => info[id]?.Shared)
-                      ? "请在来源设备的客户端选择目录并授权。"
+                      ? "请在来源节点的客户端选择目录并授权。"
                       : quick
-                        ? "在线设备分享的文件会出现在这里。"
+                        ? "在线节点分享的文件会出现在这里。"
                         : ""}
                 </p>
                 {!loading &&
@@ -966,7 +1056,7 @@ function Workspace({
                   s.Owner &&
                   !ids.slice(1).length && (
                     <button className="text-primary mt-4" onClick={openAdd}>
-                      配对另一台设备 →
+                      配对另一个节点 →
                     </button>
                   )}
               </div>
@@ -1016,7 +1106,7 @@ function Workspace({
               </label>
               {!!info[copy]?.Mounts?.length && (
                 <label>
-                  共享目录
+                  资源
                   <select
                     value={mount}
                     onChange={(e) => chooseMount(e.target.value)}
@@ -1028,7 +1118,7 @@ function Workspace({
                 </label>
               )}
               <label>
-                目标路径（含文件名，相对共享目录）
+                目标路径（含文件名，相对资源）
                 <input
                   value={target}
                   onChange={(e) => change(e.target.value)}
@@ -1076,6 +1166,22 @@ function Workspace({
               ) : (
                 <>
                   {!item.Dir && (
+                    <Button
+                      variant="ghost"
+                      onClick={() => {
+                        mark("favorites", item);
+                        menu(undefined);
+                      }}
+                    >
+                      <Star />
+                      {saved("favorites").some(
+                        (t) => t.node === item.node && t.Path === item.Path,
+                      )
+                        ? "取消收藏"
+                        : "收藏"}
+                    </Button>
+                  )}
+                  {!item.Dir && (
                     <Button asChild variant="outline">
                       <a href={link(item, "file", "1")}>下载到浏览器</a>
                     </Button>
@@ -1097,7 +1203,7 @@ function Workspace({
                         dest(allowed[0]);
                       }}
                     >
-                      {allowed.length ? "复制到设备…" : "没有可写目录"}
+                      {allowed.length ? "复制到节点…" : "没有可写目录"}
                     </Button>
                   )}
                   {item.node === me &&
@@ -1132,7 +1238,7 @@ function Workspace({
                         variant="outline"
                         onClick={() => {
                           const to = prompt(
-                            "移动或重命名，填写共享目录内的完整相对路径",
+                            "移动或重命名，填写资源内的完整相对路径",
                             item.Path,
                           );
                           if (to && to !== item.Path) action("move", item, to);
@@ -1145,7 +1251,7 @@ function Workspace({
                         className="text-red-700"
                         onClick={() =>
                           confirm(
-                            "将「" + item.Name + "」移到来源设备回收站？",
+                            "将「" + item.Name + "」移到来源节点回收站？",
                           ) && action("delete", item)
                         }
                       >
@@ -1249,29 +1355,34 @@ function App() {
       ) : (
         ready && (
           <div className="login">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                login(secret);
-              }}
-            >
-              <Brand />
-              <h2>访问共享文件</h2>
-              <p className="hint">
-                {invited
-                  ? "请在本机 Tofo 的设备管理页粘贴此邀请链接，完成配对。"
-                  : "输入来源设备提供的只读口令。管理本机请从客户端打开工作区。"}
-              </p>
-              <input
-                type="password"
-                autoComplete="current-password"
-                required
-                placeholder="访问口令"
-                value={secret}
-                onChange={(e) => enter(e.target.value)}
-              />
-              <Button>登录</Button>
-            </form>
+            <div className="welcomeLogin">
+              <Login local={false} />
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  login(secret);
+                }}
+              >
+                <Brand />
+                <details>
+                  <summary>旧版只读访问</summary>
+                  <p className="hint">
+                    {invited
+                      ? "请在本机 Tofo 的节点管理页粘贴此邀请链接，完成配对。"
+                      : "输入来源节点提供的只读口令。管理本机请从客户端开始来去。"}
+                  </p>
+                  <input
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                    placeholder="访问口令"
+                    value={secret}
+                    onChange={(e) => enter(e.target.value)}
+                  />
+                  <Button>登录</Button>
+                </details>
+              </form>
+            </div>
           </div>
         )
       )}
@@ -1281,6 +1392,18 @@ function App() {
 }
 createRoot(document.getElementById("root")!).render(
   <HashRouter>
-    <App />
+    {ticket ? (
+      <div className="login">
+        <Deposit />
+        <Toast />
+      </div>
+    ) : checkID ? (
+      <div className="login">
+        <Checks />
+        <Toast />
+      </div>
+    ) : (
+      <App />
+    )}
   </HashRouter>,
 );

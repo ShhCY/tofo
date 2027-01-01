@@ -1,6 +1,6 @@
 {
   "name": "tofo",
-  "version": "0.3.1",
+  "version": "0.7.0-alpha.1",
   "description": "",
   "scripts": {
     "build": "vite build",

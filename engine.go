@@ -58,6 +58,9 @@ func startEngine(o options) (out *engine, err error) {
 			}
 			if n != nil && n.store != nil {
 				n.store.closeRoots()
+				if n.acl != nil {
+					n.acl.db.Close()
+				}
 			}
 		}
 	}()
@@ -95,6 +98,7 @@ func startEngine(o options) (out *engine, err error) {
 	}
 	cert := certificate(filepath.Join(o.Home, "identity.pem"), ips)
 	n = &node{home: o.Home, cert: cert, owner: token(), guest: token()[:16], instance: token(), sessions: map[string]session{}, invites: map[string]time.Time{}, pending: map[string]request{}, tasks: map[string]*task{}, tickets: map[string]ticket{}}
+	n.acl = openAccess(n.home)
 	n.store = openDisk(o.Dir, o.Alias, o.Quick, o.ReadOnly, o.Home)
 	mountDisks(n.store, o.Mounts, o.Quick, o.Home)
 	n.cfg = identity{"我的设备", map[string]peer{}}
@@ -149,6 +153,7 @@ func startEngine(o options) (out *engine, err error) {
 	e.https.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequestClientCert}
 	n.jobs.Go(func() { e.failed <- e.http.Serve(local) })
 	n.jobs.Go(func() { e.failed <- e.https.ServeTLS(ln, "", "") })
+	n.jobs.Go(n.syncSpaces)
 	n.jobs.Go(func() { n.discover(o.Bind, port) })
 	return e, nil
 }
@@ -177,6 +182,7 @@ func (e *engine) stop() {
 			c.CloseIdleConnections()
 		}
 		e.n.store.closeRoots()
+		e.n.acl.db.Close()
 	})
 }
 

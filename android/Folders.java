@@ -21,11 +21,11 @@ final class Folders {
                     .put("ReadOnly",a.prefs.getBoolean("ro",false)));
             }
         }catch(JSONException error){entries=new JSONArray();a.message("无法读取共享配置，请重新选择");}
-        a.add(new TextView(a),"共享目录",18);
+        a.add(new TextView(a),"资源",18);
         list=new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
         a.panel.addView(list);
-        a.controls.add(a.button("＋ 添加共享目录",v->select()));
+        a.controls.add(a.button("＋ 添加资源",v->select()));
         display();
     }
     void select(){
@@ -85,7 +85,7 @@ final class Folders {
         int pad=activity.dp(20);
         panel.setPadding(pad,0,pad,0);scroll.addView(panel);
         TextView path=new TextView(activity);path.setText(dir);panel.addView(path);
-        EditText name=new EditText(activity);name.setSingleLine();name.setHint("共享名称");
+        EditText name=new EditText(activity);name.setSingleLine();name.setHint("资源名称");
         name.setText(old.optString("Alias",root?"全部存储":new File(dir).getName()));panel.addView(name);
         CheckBox enabled=option(panel,"启用共享",!old.optBoolean("Disabled"));
         CheckBox ro=option(panel,"只读",old.optBoolean("ReadOnly",true));
@@ -95,7 +95,7 @@ final class Folders {
         JSONArray v=old.optJSONArray("Exclude");
         if(v!=null)for(int i=0;i<v.length();i++)exclude.append(v.optString(i)+"\n");
         panel.addView(exclude);
-        AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle(pos<0?"添加共享目录":"编辑共享目录")
+        AlertDialog.Builder dialog=new AlertDialog.Builder(activity).setTitle(pos<0?"添加资源":"编辑资源")
             .setView(scroll).setNegativeButton("取消",null).setPositiveButton("保存",null);
         if(pos>=0)dialog.setNeutralButton("移除共享",(d,w)->{
             if(!Share.running){entries.remove(pos);display();activity.message("已移除共享，原文件保留");}

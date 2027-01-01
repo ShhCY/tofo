@@ -38,7 +38,7 @@ function Permission({
     </select>
   );
 }
-function Scan({ finish }: { finish: (s: string) => void }) {
+export function Scan({ finish }: { finish: (s: string) => void }) {
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
     let end = false,
@@ -139,7 +139,7 @@ export function AddDevice({
   useEffect(() => {
     if (invite && pending.length) {
       close();
-      toast("收到配对请求，请在设备管理中确认");
+      toast("收到配对请求，请在节点管理中确认");
     }
   }, [pending.length]);
   useEffect(() => {
@@ -166,7 +166,7 @@ export function AddDevice({
         );
         refresh();
         close();
-        toast("已发送，请在另一台设备确认");
+        toast("已发送，请在另一个节点确认");
       } else show(await api<string>("invite", {}, { Addr: addr }));
     } catch (e) {
       toast(e);
@@ -176,7 +176,7 @@ export function AddDevice({
   }
   return (
     <>
-      <h2>添加设备</h2>
+      <h2>添加节点</h2>
       <div className="seg">
         <button
           aria-pressed={!join}
@@ -224,7 +224,7 @@ export function AddDevice({
       ) : (
         <>
           <p className="hint">
-            在另一台设备点「＋ → 接受邀请」，扫码或粘贴链接。
+            在另一个节点点「＋ → 接受邀请」，扫码或粘贴链接。
           </p>
           <Address
             s={s}
@@ -333,9 +333,17 @@ function Visitor({ s }: { s: State }) {
         <div className="space-y-2 min-w-0 flex-1">
           <Address s={s} value={addr} change={address} />
           <p>
-            访问口令　<b>{s.Guest}</b>
+            {s.Guest ? (
+              <>
+                访问口令　<b>{s.Guest}</b>
+              </>
+            ) : (
+              "已启用账号访问"
+            )}
           </p>
-          <small>可读取本机所有共享文件和快传。重启服务后口令更新。</small>
+          {s.Guest && (
+            <small>可读取本机所有共享文件和快传。重启服务后口令更新。</small>
+          )}
           <small className="break-all">证书指纹　{s.Me.ID}</small>
         </div>
       </div>
@@ -361,7 +369,7 @@ export function Devices({
           size="icon"
           variant="ghost"
           onClick={() => {
-            const Value = prompt("本机设备组名称", s.Group);
+            const Value = prompt("本机节点组名称", s.Group);
             if (Value) edit("group", { Value }, refresh);
           }}
         >
@@ -370,11 +378,11 @@ export function Devices({
         <div className="flex-1" />
         <Button onClick={add}>
           <Plus />
-          添加设备
+          添加节点
         </Button>
       </div>
       <div className="peerLine legend">
-        <span>设备</span>
+        <span>节点</span>
         <span>我能访问</span>
         <span>允许对方访问本机</span>
       </div>
@@ -393,7 +401,7 @@ export function Devices({
                 ? "—"
                 : i.Shared
                   ? i.Mounts?.length
-                    ? i.Mounts.length + " 个共享目录"
+                    ? i.Mounts.length + " 个资源"
                     : i.Writable
                       ? "目录读写 + 快传"
                       : "目录只读 + 快传"
@@ -438,7 +446,7 @@ export function Overview({
   const self = id === s.Me.ID,
     p = self ? s.Me : s.Peers[id],
     i = info[id];
-  if (!p) return <p>设备已移除</p>;
+  if (!p) return <p>节点已移除</p>;
   const [free, total] = i?.Capacity || [0, 0];
   return (
     <div className="overview">
@@ -448,7 +456,7 @@ export function Overview({
           <div className="flex items-center justify-between gap-2 mt-8">
             <h2>
               {i.Mounts?.length
-                ? i.Mounts.length + " 个共享目录"
+                ? i.Mounts.length + " 个资源"
                 : i.Alias + " · " + (i.Writable ? "可读写" : "只读")}
             </h2>
             <Button onClick={() => go("files", id)}>
@@ -504,14 +512,12 @@ export function Overview({
             查看快传
           </Button>
           <p className="hint mt-3">
-            {self
-              ? "要共享目录，请在本机客户端选择文件夹。"
-              : "对方仅开放了快传。"}
+            {self ? "要资源，请在本机客户端选择文件夹。" : "对方仅开放了快传。"}
           </p>
         </div>
       ) : (
         <p className="hint my-5">
-          {i === null ? "请检查设备是否在线。换网后可更新地址。" : "正在连接…"}
+          {i === null ? "请检查节点是否在线。换网后可更新地址。" : "正在连接…"}
         </p>
       )}
       {!self && s.Owner && (
@@ -533,7 +539,7 @@ export function Overview({
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  const Value = prompt("设备的新 HTTPS 地址", p.Addr);
+                  const Value = prompt("节点的新 HTTPS 地址", p.Addr);
                   if (Value) edit("address", { ID: id, Value }, refresh);
                 }}
               >
@@ -544,7 +550,7 @@ export function Overview({
         </div>
       )}
       <div className="setting">
-        设备指纹<code>{p.ID.slice(0, 12)}</code>
+        节点指纹<code>{p.ID.slice(0, 12)}</code>
       </div>
       {self && s.Owner && <Visitor key={s.URLs.join()} s={s} />}
       {!self && s.Owner && (
@@ -554,7 +560,7 @@ export function Overview({
           onClick={async () => {
             if (
               confirm(
-                "解除本机与「" + p.Name + "」的配对？其他设备需分别撤销。",
+                "解除本机与「" + p.Name + "」的配对？其他节点需分别撤销。",
               ) &&
               (await edit("remove", { ID: id }, refresh))
             )

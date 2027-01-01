@@ -71,6 +71,15 @@ export function VideoPoster({ x }: { x: Item }) {
 }
 
 export function VideoPlayer({ x }: { x: Item }) {
+  const hold = useRef(0),
+    rate = useRef<number | null>(null);
+  function release() {
+    window.clearTimeout(hold.current);
+    if (video.current && rate.current !== null)
+      video.current.playbackRate = rate.current;
+    rate.current = null;
+  }
+  useEffect(() => () => window.clearTimeout(hold.current), []);
   const video = useRef<HTMLVideoElement>(null);
   const [compat, mode] = useState(false),
     [error, message] = useState(""),
@@ -134,7 +143,7 @@ export function VideoPlayer({ x }: { x: Item }) {
             message(
               event.response?.code === 501
                 ? "请在 Windows 客户端的工作区打开手机视频，使用电脑转码。"
-                : "兼容播放失败，请检查来源设备和 Windows 版 media 目录。",
+                : "兼容播放失败，请检查来源节点和 Windows 版 media 目录。",
             );
             wait(false);
           }
@@ -170,12 +179,42 @@ export function VideoPlayer({ x }: { x: Item }) {
       </div>
       <video
         ref={video}
+        onPointerDown={(e) => {
+          const v = e.currentTarget,
+            b = v.getBoundingClientRect(),
+            f = (e.clientX - b.left) / b.width;
+          if (v.paused || e.clientY > b.bottom - 66 || (f > 0.28 && f < 0.72))
+            return;
+          release();
+          hold.current = window.setTimeout(() => {
+            rate.current = v.playbackRate;
+            v.playbackRate = 2;
+          }, 420);
+        }}
+        onPointerUp={release}
+        onPointerCancel={release}
+        onPointerLeave={release}
+        onPause={release}
+        onTimeUpdate={(e) => {
+          const v = e.currentTarget;
+          if (!compat && Math.floor(v.currentTime) % 5 === 0)
+            localStorage.setItem(
+              "play:" + x.node + x.Path,
+              String(v.currentTime),
+            );
+        }}
+        onEnded={() => localStorage.removeItem("play:" + x.node + x.Path)}
         key={String(compat) + retry}
         controls
         playsInline
         autoPlay
         hidden={!!error}
         onLoadedMetadata={(e) => {
+          if (!compat && !resume.current) {
+            const at = Number(localStorage.getItem("play:" + x.node + x.Path));
+            if (at > 5 && at < e.currentTarget.duration - 5)
+              e.currentTarget.currentTime = at;
+          }
           if (!compat && resume.current)
             e.currentTarget.currentTime = resume.current;
         }}
@@ -184,7 +223,7 @@ export function VideoPlayer({ x }: { x: Item }) {
           if (!e.currentTarget.getAttribute("src")) return;
           if (!compat) choose(true, true);
           else {
-            message("无法解码。请尝试从 Windows 客户端打开工作区。");
+            message("无法解码。请尝试从 Windows 客户端开始来去。");
             wait(false);
           }
         }}

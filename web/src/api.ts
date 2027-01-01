@@ -11,6 +11,8 @@ export const state = z.object({
   Instance: z.string().optional(),
   Me: peer,
   Owner: z.boolean(),
+  Personal: z.boolean().optional(),
+  Account: z.boolean().optional(),
   Peers: z.record(z.string(), peer).default({}),
   Group: z.string().default("只读访问"),
   Guest: z.string().optional(),

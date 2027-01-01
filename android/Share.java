@@ -170,7 +170,7 @@ public final class Share extends Service {
         local=info.getString("Local");
         String addr=info.getString("LAN").split(",")[0];
         lan=addr.startsWith("https://127.")?"":addr;
-        status=(lan.isEmpty()?"等待局域网":"服务运行中\n"+lan)+"\n只读口令　"+info.getString("Read");
+        status=(lan.isEmpty()?"等待局域网":"服务运行中\n"+lan);
         event(lan.isEmpty()?"等待局域网":"共享地址 "+lan);
         notifyStatus(lan.isEmpty()?"等待局域网":"正在共享",false);
     }

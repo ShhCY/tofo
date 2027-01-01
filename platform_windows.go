@@ -57,7 +57,7 @@ func launch() {
 	runtime.LockOSThread()
 	instance, err := windows.CreateMutex(nil, false, ptr("Local\\Tofo.Client"))
 	if err != nil {
-		win.MessageBox(0, ptr("请从任务栏或系统托盘打开已运行的来去。"), ptr("来去 Tofo"), win.MB_OK)
+		win.MessageBox(0, ptr("请从任务栏或系统托盘打开已运行的来去。"), ptr("来去"), win.MB_OK)
 		return
 	}
 	defer windows.CloseHandle(instance)
@@ -77,7 +77,7 @@ func launch() {
 	var tray win.NOTIFYICONDATA
 	var hasTray bool
 	events := make(chan notice, 32)
-	alert := func(s string) { win.MessageBox(window, ptr(s), ptr("来去 Tofo"), win.MB_OK) }
+	alert := func(s string) { win.MessageBox(window, ptr(s), ptr("来去"), win.MB_OK) }
 	record := func(s string) {
 		history = time.Now().Format("15:04:05") + "  " + s + "\r\n" + history
 		if len(history) > 8000 {
@@ -126,7 +126,7 @@ func launch() {
 	}
 	render := func() {
 		entry := entries[current]
-		put(position, fmt.Sprintf("共享目录  %d / %d", current+1, len(entries)))
+		put(position, fmt.Sprintf("资源  %d / %d", current+1, len(entries)))
 		put(root, entry.Dir)
 		put(alias, entry.Alias)
 		put(exclude, strings.Join(entry.Exclude, ";"))
@@ -152,7 +152,7 @@ func launch() {
 				continue
 			}
 			if !component(item.Alias) || !filepath.IsAbs(item.Dir) {
-				alert("请填写绝对路径与共享别名")
+				alert("请填写绝对路径与资源名称")
 				return
 			}
 			cfg.Mounts = append(cfg.Mounts, item)
@@ -223,7 +223,7 @@ func launch() {
 			put(lan, a)
 			record("启动服务 " + a)
 		case strings.HasPrefix(s, "READ "):
-			put(state, "服务运行中      只读口令   "+s[5:])
+			put(state, "服务运行中")
 		case strings.HasPrefix(s, "ID "): // Fingerprint is displayed in the local web workspace.
 		default:
 			record(s)
@@ -233,10 +233,26 @@ func launch() {
 		}
 		update()
 	}
+	var tabs [3][]win.HWND
+	showTab := func(i int) {
+		for n, group := range tabs {
+			for _, h := range group {
+				if n == i {
+					win.ShowWindow(h, win.SW_SHOW)
+				} else {
+					win.ShowWindow(h, win.SW_HIDE)
+				}
+			}
+		}
+	}
+	dark := win.CreateBrushIndirect(&win.LOGBRUSH{LbColor: 0x161515})
+	defer win.DeleteObject(win.HGDIOBJ(dark))
 	wndproc := func(h win.HWND, msg uint32, w, l uintptr) uintptr {
 		switch msg {
 		case win.WM_COMMAND:
 			switch uint16(w) {
+			case 21, 22, 23:
+				showTab(int(uint16(w)) - 21)
 			case 1:
 				run()
 			case 2:
@@ -262,7 +278,7 @@ func launch() {
 			case 8:
 				win.DestroyWindow(h)
 			case 9:
-				if win.MessageBox(h, ptr("移除该共享配置？保留原文件。"), ptr("来去 Tofo"), win.MB_YESNO) != win.IDYES {
+				if win.MessageBox(h, ptr("移除该共享配置？保留原文件。"), ptr("来去"), win.MB_YESNO) != win.IDYES {
 					return 0
 				}
 				entries = append(entries[:current], entries[current+1:]...)
@@ -292,12 +308,13 @@ func launch() {
 				}
 			}
 			return 0
-		case win.WM_CTLCOLORSTATIC:
+		case win.WM_CTLCOLORSTATIC, win.WM_CTLCOLOREDIT:
+			win.SetTextColor(win.HDC(w), 0xe8ebef)
 			if heading != 0 && win.HWND(l) == heading {
-				win.SetTextColor(win.HDC(w), 0x0c41c2)
-				win.SetBkMode(win.HDC(w), win.TRANSPARENT)
-				return uintptr(win.GetSysColorBrush(win.COLOR_BTNFACE))
+				win.SetTextColor(win.HDC(w), 0x6596ce)
 			}
+			win.SetBkColor(win.HDC(w), 0x161515)
+			return uintptr(dark)
 		case serviceEvent:
 			select {
 			case ev := <-events:
@@ -333,12 +350,12 @@ func launch() {
 	if icon == 0 {
 		icon = win.LoadIcon(0, win.MAKEINTRESOURCE(win.IDI_APPLICATION))
 	}
-	wc := win.WNDCLASSEX{LpfnWndProc: windows.NewCallback(wndproc), HInstance: inst, HIcon: icon, HCursor: win.LoadCursor(0, win.MAKEINTRESOURCE(win.IDC_ARROW)), HbrBackground: win.GetSysColorBrush(win.COLOR_BTNFACE), LpszClassName: ptr("TofoControl")}
+	wc := win.WNDCLASSEX{LpfnWndProc: windows.NewCallback(wndproc), HInstance: inst, HIcon: icon, HCursor: win.LoadCursor(0, win.MAKEINTRESOURCE(win.IDC_ARROW)), HbrBackground: dark, LpszClassName: ptr("TofoControl")}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	if win.RegisterClassEx(&wc) == 0 {
 		return
 	}
-	window = win.CreateWindowEx(0, wc.LpszClassName, ptr("来去 Tofo  ·  本机服务"), win.WS_CAPTION|win.WS_SYSMENU|win.WS_MINIMIZEBOX, win.CW_USEDEFAULT, win.CW_USEDEFAULT, 610, 703, 0, 0, inst, nil)
+	window = win.CreateWindowEx(0, wc.LpszClassName, ptr("来去  ·  本机服务"), win.WS_CAPTION|win.WS_SYSMENU|win.WS_MINIMIZEBOX, win.CW_USEDEFAULT, win.CW_USEDEFAULT, 610, 703, 0, 0, inst, nil)
 	if window == 0 {
 		return
 	}
@@ -348,8 +365,13 @@ func launch() {
 		return win.CreateFontIndirect(&lf)
 	}
 	normal := font(-15, 400)
+	section := -1
+	offset := int32(0)
 	add := func(class, label string, x, y, w, h int32, id uintptr, style uint32) win.HWND {
-		v := win.CreateWindowEx(0, ptr(class), ptr(label), style|win.WS_CHILD|win.WS_VISIBLE, x, y, w, h, window, win.HMENU(id), inst, nil)
+		v := win.CreateWindowEx(0, ptr(class), ptr(label), style|win.WS_CHILD|win.WS_VISIBLE, x, y+offset, w, h, window, win.HMENU(id), inst, nil)
+		if section >= 0 {
+			tabs[section] = append(tabs[section], v)
+		}
 		win.SendMessage(v, win.WM_SETFONT, uintptr(normal), 1)
 		return v
 	}
@@ -361,19 +383,28 @@ func launch() {
 		label(title, x, y+4, 84)
 		return add("EDIT", value, x+90, y, width, 28, 0, win.WS_BORDER|win.ES_AUTOHSCROLL|win.WS_TABSTOP)
 	}
-	heading = label("来去 Tofo", 24, 18, 154)
+	heading = label("来去", 24, 18, 154)
 	win.SendMessage(heading, win.WM_SETFONT, uintptr(font(-25, 700)), 1)
 	state = label("共享已停止", 186, 24, 382)
 	start = btn("启动共享", 24, 66, 122, 1)
 	stop = btn("停止共享", 157, 66, 122, 2)
-	open = btn("打开工作区 · 配对与二维码", 291, 66, 272, 3)
+	open = btn("开始来去", 291, 66, 272, 3)
 	lan = field("访问地址", "", 24, 122, 344)
 	win.SendMessage(lan, win.EM_SETREADONLY, 1, 0)
 	btn("复制", 468, 118, 95, 6)
-	device = field("设备名称", cfg.Name, 24, 176, 196)
+	btn("资源管理", 24, 170, 172, 21)
+	btn("网络服务", 207, 170, 172, 22)
+	btn("本机信息", 390, 170, 172, 23)
+	section = 2
+	offset = 62
+	label("Windows  ·  "+name, 24, 230, 500)
+	device = field("节点名称", cfg.Name, 24, 176, 196)
+	section = 1
 	port = field("局域网端口", cfg.Port, 336, 176, 137)
 	bind = field("监听地址", cfg.Bind, 24, 221, 196)
 	admin = field("本机端口", cfg.LocalPort, 336, 221, 137)
+	section = 0
+	offset = -24
 	position = label("", 24, 270, 155)
 	prev := btn("上一项", 184, 261, 80, 10)
 	next := btn("下一项", 272, 261, 80, 11)
@@ -381,7 +412,7 @@ func launch() {
 	clear := btn("移除", 466, 261, 97, 9)
 	root = field("实际路径", "", 24, 310, 344)
 	pick := btn("选择", 468, 307, 95, 4)
-	alias = field("共享别名", "", 24, 352, 190)
+	alias = field("资源名称", "", 24, 352, 190)
 	ro = add("BUTTON", "只读", 318, 353, 70, 28, 0, win.BS_AUTOCHECKBOX|win.WS_TABSTOP)
 	disabled = add("BUTTON", "停用", 388, 353, 70, 28, 0, win.BS_AUTOCHECKBOX|win.WS_TABSTOP)
 	skip = add("BUTTON", "不建索引", 458, 353, 106, 28, 0, win.BS_AUTOCHECKBOX|win.WS_TABSTOP)
@@ -389,14 +420,17 @@ func launch() {
 	label("填写相对路径，用英文分号分隔。启用的目录不可重叠或重名。", 24, 431, 552)
 	drop = field("快传位置", cfg.Quick, 24, 481, 344)
 	quickPick := btn("选择", 468, 477, 95, 5)
+	section = -1
+	offset = 0
+	showTab(0)
 	label("启动时保存所有配置。运行时关闭窗口将收起到托盘。", 24, 538, 555)
-	btn("查看日志", 24, 586, 120, 7)
+	btn("运行日志", 24, 586, 120, 7)
 	btn("停止并退出", 420, 586, 143, 8)
 	controls = []win.HWND{device, port, admin, root, alias, drop, bind, ro, pick, clear, quickPick, prev, next, addRoot, disabled, skip, exclude}
 	render()
 	tray = win.NOTIFYICONDATA{HWnd: window, UID: 1, UFlags: win.NIF_MESSAGE | win.NIF_ICON | win.NIF_TIP, UCallbackMessage: trayEvent, HIcon: icon}
 	tray.CbSize = uint32(unsafe.Sizeof(tray))
-	copy(tray.SzTip[:], syscall.StringToUTF16("来去 Tofo"))
+	copy(tray.SzTip[:], syscall.StringToUTF16("来去"))
 	hasTray = win.Shell_NotifyIcon(win.NIM_ADD, &tray)
 	update()
 	win.ShowWindow(window, win.SW_SHOWNORMAL)

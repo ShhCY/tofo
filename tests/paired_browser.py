@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as d:
             assert p.locator('.lightbox img').evaluate('img=>img.naturalWidth===300')
             p.keyboard.press('Escape')
             p.get_by_title('更多操作').click()
-            click('复制到设备…')
+            click('复制到节点…')
             click('开始复制')
             p.get_by_text('已完成',exact=True).first.wait_for()
             assert (a.root/'日落 1.png').read_bytes()==(b.root/'日落 1.png').read_bytes()

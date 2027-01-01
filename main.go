@@ -49,6 +49,9 @@ type identity struct {
 	Peers map[string]peer
 }
 type node struct {
+	deposit               string
+	depositUntil          time.Time
+	acl                   *accessDB
 	ctx                   context.Context
 	jobs                  sync.WaitGroup
 	instance, sessionFile string
@@ -252,13 +255,28 @@ func (n *node) route(local string) http.Handler {
 			denied(w)
 			return
 		}
+		if op == "receive" || op == "deposit" {
+			n.inbox(w, r, op, local)
+			return
+		}
+		if strings.HasPrefix(op, "check-") {
+			n.check(w, r, op, local)
+			return
+		}
+		if strings.HasPrefix(op, "account-") {
+			n.account(w, r, strings.TrimPrefix(op, "account-"), local)
+			return
+		}
+		if op != "login" && n.accountFile(w, r, op, local) {
+			return
+		}
 		if op == "login" && post {
 			var data struct{ Secret string }
 			if !decode(w, r, &data) {
 				return
 			}
 			own := local != "" && match(data.Secret, n.owner)
-			if !own && !match(data.Secret, n.guest) {
+			if !own && (n.acl.bound() || !match(data.Secret, n.guest)) {
 				http.Error(w, "口令无效", 401)
 				return
 			}
@@ -291,6 +309,18 @@ func (n *node) route(local string) http.Handler {
 				denied(w)
 				return
 			}
+			if op == "roster" && !post {
+				n.roster(w, r, caller)
+				return
+			}
+			if proof := r.Header.Get("X-Tofo-Account"); proof != "" {
+				n.recvPersonal(w, r, op, caller, proof)
+				return
+			}
+			if n.acl.bound() {
+				denied(w)
+				return
+			}
 			access = p.Access
 		} else {
 			c, e := r.Cookie(cookie(local))
@@ -320,6 +350,10 @@ func (n *node) route(local string) http.Handler {
 				return
 			}
 			own = s.owner && local != ""
+			if !own && n.acl.bound() {
+				denied(w)
+				return
+			}
 			access = "read"
 			if own {
 				access = "write"
@@ -415,6 +449,7 @@ func (n *node) info(access string) any {
 	return map[string]any{"Mounts": roots, "Me": n.me, "Access": access, "Alias": n.store.alias, "Shared": len(roots) > 0 || n.store.root != nil && access != "quick", "Writable": canWrite || n.store.root != nil && !n.store.ro && access == "write", "Capacity": capacity(n.store.base)}
 }
 func (n *node) state(w http.ResponseWriter, own bool) {
+	bound := n.acl.bound()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	v := map[string]any{"Owner": own, "Me": n.me, "Instance": n.instance}
@@ -428,7 +463,9 @@ func (n *node) state(w http.ResponseWriter, own bool) {
 		v["Peers"] = n.cfg.Peers
 		v["Group"] = n.cfg.Group
 		v["URLs"] = n.urls
-		v["Guest"] = n.guest
+		if !bound {
+			v["Guest"] = n.guest
+		}
 	}
 	reply(w, v)
 }
@@ -468,7 +505,8 @@ func (n *node) client(p peer) *http.Client {
 	}
 	return client
 }
-func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) {
+func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) { n.forwardWith(w, r, p, "") }
+func (n *node) forwardWith(w http.ResponseWriter, r *http.Request, p peer, proof string) {
 	q := r.URL.Query()
 	if r.URL.Path != "/api/compat" {
 		q.Del("node")
@@ -479,6 +517,9 @@ func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) {
 		return
 	}
 	req.ContentLength = r.ContentLength
+	if proof != "" {
+		req.Header.Set("X-Tofo-Account", proof)
+	}
 	req.Header.Set("X-Tofo-Peer", "1")
 	req.Header.Set("X-Tofo", "1")
 	if r.Header.Get("Range") != "" {

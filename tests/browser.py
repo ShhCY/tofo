@@ -23,6 +23,7 @@ def check(node):
         p.on('pageerror',lambda err: print('PAGE ERROR',err))
         p.on('console',lambda c: print(c.type,c.text[:180]) if c.type in ['error','warning'] else None)
         p.goto(node.url)
+        p.locator("aside nav").get_by_text("文件",exact=True).click()
         def wait(expr):
             for _ in range(50):
                 if p.evaluate(expr):return
@@ -35,10 +36,10 @@ def check(node):
         assert p.locator('h1').inner_text()=='文件'
         shot('home')
         p.locator('aside .node').first.click()
-        expect(p.locator('h1')).to_have_text('设备概览')
+        expect(p.locator('h1')).to_have_text('节点概览')
         click('浏览文件')
         p.locator('.row .entry').first.wait_for()
-        p.locator('aside').get_by_title('添加设备').click()
+        p.locator('aside').get_by_title('添加节点').click()
         p.get_by_role('dialog').wait_for()
         assert p.locator('h1').inner_text()=='文件'
         p.get_by_role('dialog').get_by_title('关闭').click()
@@ -84,8 +85,8 @@ def check(node):
         shot('mobile')
         assert p.evaluate('document.body.scrollWidth<=390')
         p.get_by_title('菜单').click()
-        click('设备管理')
-        click('添加设备')
+        click('节点管理')
+        click('添加节点')
         click('生成邀请')
         p.locator('.modal svg[height="188"]').wait_for()
         shot('devices')
@@ -94,8 +95,10 @@ def check(node):
         guest=browser.new_page(ignore_https_errors=True)
         guest.set_default_timeout(5000)
         guest.goto(node.addr)
+        guest.locator("summary").click()
         guest.get_by_placeholder('访问口令').fill(node.guest)
-        guest.get_by_text('登录',exact=True).click()
+        guest.locator('details button').click()
+        guest.locator('aside nav').get_by_text('文件',exact=True).click()
         guest.locator('.entry').first.wait_for()
         assert not guest.locator('.hero').count()
         assert guest.request.post(node.addr+'/api/delete?path=book.pdf',headers={'X-Tofo':'1'}).status==403

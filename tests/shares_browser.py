@@ -21,13 +21,14 @@ with tempfile.TemporaryDirectory() as folder:
             page = browser.new_page()
             page.set_default_timeout(7000)
             page.goto(a.url)
+            page.locator("aside nav").get_by_text("文件",exact=True).click()
             def click(text):
                 page.get_by_text(text, exact=True).first.click()
             click('相机')
             page.get_by_text('readme.md',exact=True).wait_for()
             expect(page.get_by_title('新建文件夹')).to_have_count(0)
             page.get_by_title('更多操作').click()
-            click('复制到设备…')
+            click('复制到节点…')
             click('开始复制')
             page.get_by_text('已完成',exact=True).first.wait_for()
             assert (work/'副本-readme.md').read_text() == '# Read only'
