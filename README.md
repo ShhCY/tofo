@@ -1,3 +1,7 @@
+**实验分支 v0.4.0-alpha.1** · [保活测试步骤](docs/Release-0.4.0-alpha.1.md) · [Android 构建入口](android/alpha/README.md)
+
+以下介绍正式版功能，Alpha 1 仅用于 Android 原生服务测试。
+
 # 来去 Tofo
 
 让 Windows 电脑和 Android 手机各自成为一台私人 NAS。沙发上的手机可以看电脑里的视频，电脑也可以浏览手机分享的照片。设备平等，文件仍在原来的设备上。
