@@ -372,7 +372,24 @@ export function Login({ local }: { local: boolean }) {
         {mode}
       </h2>
       {preview && <Invitation value={preview} />}
-      {mode === "访问节点" && <Request />}
+      {mode === "访问节点" && (
+        <>
+          <p>
+            只想取文件或快传？请求后，在目标客户端的「访问管理」中确认即可。
+          </p>
+          <Request />
+        </>
+      )}
+      {mode === "创建账号" && (
+        <p>
+          {local
+            ? "首次使用时创建账号，会自动建立「我的空间」。已有账号请选择下方授权登录。"
+            : "创建账号只建立身份。关联自己的节点，请先从客户端「所属空间 → 关联账号」进入。"}
+        </p>
+      )}
+      {mode === "使用其他账号" && (
+        <p>有已登录的网页可选授权登录。换机时可导入账号凭证。</p>
+      )}
       {mode === "选择账号" &&
         Object.entries(items).map(([id, x]) => (
           <div key={id}>
@@ -484,15 +501,16 @@ export function Login({ local }: { local: boolean }) {
         {[
           ...(!local && mode !== "访问节点" ? ["访问节点"] : []),
           ...(Object.keys(items).length ? ["选择账号"] : []),
-          ...(mode === "选择账号"
+          ...(["选择账号", "访问节点", "登录"].includes(mode)
             ? ["使用其他账号"]
-            : ["授权登录", "使用账号凭证登录"]),
-          "创建账号",
+            : ["授权登录", "使用账号凭证登录", "创建账号"]),
         ]
           .filter((x) => x !== mode)
           .map((x) => (
             <button key={x} onClick={() => change(x)}>
-              {x}
+              {mode === "访问节点" && x === "使用其他账号"
+                ? "登录或创建账号"
+                : x}
             </button>
           ))}
       </div>
@@ -507,6 +525,7 @@ function Terminal({ pair }: { pair: CryptoKeyPair }) {
   return <b>{id}</b>;
 }
 function Request() {
+  const [pending, wait] = useState(false);
   const [r, set] = useState<{ ID: string; Code: string; Secret: string }>();
   useEffect(() => {
     if (!r) return;
@@ -548,14 +567,18 @@ function Request() {
       className="primary"
       onClick={async () => {
         try {
+          wait(true);
           if (await api("door-poll", {}, { ID: "resume" })) location.reload();
           else set(await api("door-request", {}, {}));
         } catch (e) {
           toast(e);
+        } finally {
+          wait(false);
         }
       }}
+      disabled={pending}
     >
-      请求访问
+      {pending ? "正在请求…" : "请求访问"}
     </button>
   );
 }
@@ -668,7 +691,7 @@ export function Switcher() {
             </option>
           ))}
       </optgroup>
-      {p.Admin && <option value="new">＋ 创建空间</option>}
+      {p.Admin && <option value="new">＋ 创建共享空间</option>}
       <option value="join">加入空间</option>
     </select>
   );
@@ -851,7 +874,7 @@ function Mode({
 export function Spaces() {
   const [check, review] = useState<Preview>();
   const [p, set] = useState<Profile>(),
-    [tab, pick] = useState("成员"),
+    [tab, pick] = useState("资源"),
     [name, edit] = useState(""),
     [recipient, target] = useState(""),
     [action, show] = useState(""),
@@ -862,6 +885,7 @@ export function Spaces() {
   }
   useEffect(() => {
     refresh();
+
     function read() {
       show(location.hash.split("action=")[1] || "");
       const link = sessionStorage.getItem("tofo.invitation");
@@ -896,6 +920,9 @@ export function Spaces() {
       join("");
       review(undefined);
       if (op === "invite-member") view(true);
+      if (op === "create") {
+        pick("资源");
+      }
       if (["create", "join", "quit", "dissolve", "leave"].includes(op)) {
         location.hash = "/?page=spaces";
         window.dispatchEvent(new Event("tofo-login"));
@@ -1005,7 +1032,9 @@ export function Spaces() {
         </article>
       ) : (
         <div>
-          {p.Admin && <button onClick={() => show("new")}>＋ 创建空间</button>}
+          {p.Admin && (
+            <button onClick={() => show("new")}>＋ 创建共享空间</button>
+          )}
           <button onClick={() => show("join")}>加入空间</button>
           <button onClick={refresh}>刷新</button>
         </div>
@@ -1018,7 +1047,9 @@ export function Spaces() {
               暂无可访问空间。如已申请，请等待拥有者批准后从左上角切换空间。
             </p>
           ) : (
-            <p>仅本人可见。已启用资源自动关联。要与他人共享，请创建空间。</p>
+            <p>
+              仅本人可见，关联同一账号的节点自动汇集到这里。要与他人共享，请创建共享空间。
+            </p>
           )}
           {Object.entries(p.Rooms)
             .filter(([id]) => id !== Space)
@@ -1030,6 +1061,11 @@ export function Spaces() {
         </>
       ) : (
         <>
+          {owner && attached.length === 0 && (
+            <small>
+              此空间尚未共享文件。请先在「资源」添加目录，再设置默认权限或给成员单独授权。
+            </small>
+          )}
           {s.Paused && <p>本节点已暂停共享</p>}
           {s.Source && (
             <div>
@@ -1043,20 +1079,24 @@ export function Spaces() {
             </div>
           )}
           <div className="tabs">
-            {["成员", "资源", "节点", "设置"].map((x) => (
+            {["资源", "成员", "节点", "设置"].map((x) => (
               <button
                 className={tab === x ? "primary" : ""}
                 key={x}
                 onClick={() => pick(x)}
               >
-                {x}
+                {x === "资源"
+                  ? "资源与权限"
+                  : x === "成员" && owner
+                    ? "成员与邀请"
+                    : x}
               </button>
             ))}
           </div>
           {tab === "成员" && (
             <>
               {owner && (
-                <details>
+                <details open>
                   <summary>邀请成员</summary>
                   <div className="stack">
                     <input
@@ -1129,12 +1169,6 @@ export function Spaces() {
                           </button>
                         )}
                   </div>
-                  {attached.map((x) => (
-                    <div key={x.ID}>
-                      {x.Name}
-                      {grant(Member, x)}
-                    </div>
-                  ))}
                 </article>
               ))}
             </>
@@ -1174,7 +1208,15 @@ export function Spaces() {
                       </button>
                     </article>
                   ))}
+                  {owner && attached.length > 0 && (
+                    <button onClick={() => pick("成员")}>邀请成员</button>
+                  )}
                   <h3>添加资源</h3>
+                  {!all.length && (
+                    <small>
+                      没有可添加的资源。请在目标客户端「共享资源」添加目录，并关联同一账号。
+                    </small>
+                  )}
                   {remote.ids.map((id) => (
                     <div key={id}>
                       {p.Peers[id].Name} ·{" "}
@@ -1206,6 +1248,15 @@ export function Spaces() {
           )}
           {tab === "节点" && (
             <>
+              <p>
+                关联资源后，来源节点会加入此空间。仅添加访问入口不会共享文件。
+              </p>
+              {p.Admin && (
+                <button onClick={() => pick("资源")}>关联节点资源</button>
+              )}
+              <button onClick={() => (location.hash = "/?page=nodes")}>
+                节点管理
+              </button>
               {attached.some((x) => !x.node) && (
                 <p>本节点 · {attached.filter((x) => !x.node).length} 项资源</p>
               )}

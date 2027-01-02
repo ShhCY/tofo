@@ -70,7 +70,8 @@ export function VideoPoster({ x }: { x: Item }) {
   );
 }
 
-export function VideoPlayer({ x }: { x: Item }) {
+export function VideoPlayer({ x, scope }: { x: Item; scope: string }) {
+  const resumeKey = scope + ":play:" + x.node + ":" + x.Path;
   const hold = useRef(0),
     rate = useRef<number | null>(null);
   function release() {
@@ -198,12 +199,9 @@ export function VideoPlayer({ x }: { x: Item }) {
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
           if (!compat && Math.floor(v.currentTime) % 5 === 0)
-            localStorage.setItem(
-              "play:" + x.node + x.Path,
-              String(v.currentTime),
-            );
+            localStorage.setItem(resumeKey, String(v.currentTime));
         }}
-        onEnded={() => localStorage.removeItem("play:" + x.node + x.Path)}
+        onEnded={() => localStorage.removeItem(resumeKey)}
         key={String(compat) + retry}
         controls
         playsInline
@@ -211,7 +209,7 @@ export function VideoPlayer({ x }: { x: Item }) {
         hidden={!!error}
         onLoadedMetadata={(e) => {
           if (!compat && !resume.current) {
-            const at = Number(localStorage.getItem("play:" + x.node + x.Path));
+            const at = Number(localStorage.getItem(resumeKey));
             if (at > 5 && at < e.currentTarget.duration - 5)
               e.currentTarget.currentTime = at;
           }

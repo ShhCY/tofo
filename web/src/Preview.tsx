@@ -160,6 +160,7 @@ function Reader({ x, fail }: { x: Item; fail: () => void }) {
   );
 }
 export default function Preview({
+  scope,
   x,
   close,
   step,
@@ -167,6 +168,7 @@ export default function Preview({
   x: Item;
   close: () => void;
   step: (dir: number) => void;
+  scope: string;
 }) {
   const k = kind(x),
     [failed, fail] = useState(k === "file"),
@@ -310,7 +312,7 @@ export default function Preview({
             </div>
           </>
         ) : k === "video" ? (
-          <VideoPlayer x={x} />
+          <VideoPlayer x={x} scope={scope} />
         ) : k === "audio" ? (
           <audio controls autoPlay onError={error} src={link(x)} />
         ) : (

@@ -128,13 +128,18 @@ func launch() {
 			}
 		}
 		cfg.Dir = ""
+		w := new(app.Window)
 		var window win.HWND
 		var tray *win.NOTIFYICONDATA
 		lastPending := 0
 		started := false
-		alert := func(s string) { win.MessageBox(window, ptr(s), ptr("来去"), win.MB_OK) }
+		alert := func(s string) { w.Run(func() { win.MessageBox(window, ptr(s), ptr("来去"), win.MB_OK) }) }
 		ask := func(s string) bool {
-			return win.MessageBox(window, ptr(s), ptr("来去"), win.MB_YESNO|win.MB_DEFBUTTON2) == win.IDYES
+			var yes bool
+			w.Run(func() {
+				yes = win.MessageBox(window, ptr(s), ptr("来去"), win.MB_YESNO|win.MB_DEFBUTTON2) == win.IDYES
+			})
+			return yes
 		}
 		save := func() {
 			if err := persist(settings, cfg); err != nil {
@@ -211,9 +216,9 @@ func launch() {
 				json.Unmarshal([]byte(svc.n.control(`{"Op":"bind"}`)), &x)
 				url += "#bind=" + x.Token
 			}
-			win.ShellExecute(window, ptr("open"), ptr(url), nil, nil, win.SW_SHOWNORMAL)
+			win.ShellExecute(0, ptr("open"), ptr(url), nil, nil, win.SW_SHOWNORMAL)
 		}
-		choose := func() string {
+		browse := func() string {
 			var buf [260]uint16
 			bi := win.BROWSEINFO{HwndOwner: window, PszDisplayName: &buf[0], LpszTitle: ptr("选择本机存储目录"), UlFlags: 0x51}
 			id := win.SHBrowseForFolder(&bi)
@@ -227,7 +232,11 @@ func launch() {
 			return ""
 		}
 
-		w := new(app.Window)
+		choose := func() string {
+			var path string
+			w.Run(func() { win.CoInitializeEx(nil, 2); defer win.CoUninitialize(); path = browse() })
+			return path
+		}
 		w.Option(app.Title("Tofo"), app.Decorated(false), app.Size(890, 593))
 		th := material.NewTheme()
 		fonts, err := opentype.ParseCollection(data)
@@ -244,6 +253,18 @@ func launch() {
 		for j := range editor {
 			editor[j].SingleLine = true
 		}
+		// Sample without blocking the input loop on SQLite or an offline volume.
+		type sample struct {
+			source *engine
+			addr   string
+			data   uiSnapshot
+		}
+		samples := make(chan sample, 1)
+		var sampling bool
+		var probeAt, diskAt time.Time
+		disks := make(chan map[string][2]uint64, 1)
+		var checking bool
+		var space map[string][2]uint64
 		var last time.Time
 		var tx, rx int64
 		var history [2][60]float64
@@ -266,7 +287,7 @@ func launch() {
 					if len(os.Args) > 1 && os.Args[1] == "-startup" && cfg.Login {
 						start()
 						if cfg.StartHidden && tray != nil {
-							win.ShowWindow(window, win.SW_HIDE)
+							w.Run(func() { win.ShowWindow(window, win.SW_HIDE) })
 						}
 					}
 				}
@@ -283,7 +304,7 @@ func launch() {
 					if win.IsWindowVisible(window) && !win.IsIconic(window) {
 						if verifyUser() {
 							locked = false
-							w.Invalidate()
+							g.Execute(op.InvalidateCmd{})
 						} else {
 							w.Perform(system.ActionMinimize)
 						}
@@ -294,7 +315,7 @@ func launch() {
 				if exit.Clicked(g) {
 					if cfg.CloseTray && svc != nil && tray != nil {
 						locked = cfg.Lock
-						win.ShowWindow(window, win.SW_HIDE)
+						w.Run(func() { win.ShowWindow(window, win.SW_HIDE) })
 						g.Execute(op.InvalidateCmd{})
 						e.Frame(&ops)
 						continue
@@ -316,18 +337,42 @@ func launch() {
 				}
 				for id := range buttons {
 					if buttons[id].Clicked(g) && action[id] != nil {
+						// The click already belongs to this frame. Never synchronously
+						// request another driver wakeup while dispatching it.
+						done := make(chan struct{})
+						go func(key int) {
+							select {
+							case <-done:
+							case <-time.After(6 * time.Second):
+								buf := make([]byte, 256<<10)
+								size := runtime.Stack(buf, true)
+								logEvent(fmt.Sprintf("Slow control %d\n%s", key, buf[:size]))
+							}
+						}(id)
 						action[id]()
-						w.Invalidate()
+						close(done)
 					}
 					action[id] = nil
 				}
 				paint.Fill(&ops, rgb(bg))
 				on := svc != nil
-				if on {
-					addr = strings.Split(svc.info().LAN, ",")[0]
-					var current uiSnapshot
-					json.Unmarshal([]byte(svc.n.control(`{"Op":"list"}`)), &current)
-					snap = current
+				select {
+				case x := <-samples:
+					sampling = false
+					if x.source == svc {
+						addr, snap = x.addr, x.data
+					}
+				default:
+				}
+				if on && !sampling && time.Now().After(probeAt) {
+					sampling = true
+					probeAt = time.Now().Add(750 * time.Millisecond)
+					go func(src *engine) {
+						x := sample{source: src, addr: strings.Split(src.info().LAN, ",")[0]}
+						json.Unmarshal([]byte(src.n.control(`{"Op":"list"}`)), &x.data)
+						samples <- x
+						w.Invalidate()
+					}(svc)
 				}
 				if time.Since(last) >= time.Second {
 					for k, v := range []int64{snap.Tx - tx, snap.Rx - rx} {
@@ -407,11 +452,13 @@ func launch() {
 				action[70] = func() { locked = cfg.Lock; w.Perform(system.ActionMinimize) }
 				btn(71, 810, 0, 30, 42)
 				action[71] = func() {
-					if win.IsZoomed(window) {
-						win.ShowWindow(window, win.SW_RESTORE)
-					} else {
-						win.ShowWindow(window, win.SW_MAXIMIZE)
-					}
+					w.Run(func() {
+						if win.IsZoomed(window) {
+							win.ShowWindow(window, win.SW_RESTORE)
+						} else {
+							win.ShowWindow(window, win.SW_MAXIMIZE)
+						}
+					})
 				}
 				glyph := func(j, x, y int) {
 					stroke(fg, 1.35, func(p *clip.Path) {
@@ -542,11 +589,28 @@ func launch() {
 					if len(drives) == 0 {
 						drives[filepath.VolumeName(dir)] = true
 					}
+					select {
+					case space = <-disks:
+						checking = false
+					default:
+					}
+					if !checking && time.Now().After(diskAt) {
+						checking = true
+						diskAt = time.Now().Add(10 * time.Second)
+						go func() {
+							values := map[string][2]uint64{}
+							for d := range drives {
+								values[d] = capacity(d + string(os.PathSeparator))
+							}
+							disks <- values
+							w.Invalidate()
+						}()
+					}
 					for j, d := range slices.Sorted(maps.Keys(drives)) {
 						if j > 3 {
 							break
 						}
-						c := capacity(d + string(os.PathSeparator))
+						c := space[d]
 						if c[1] == 0 {
 							continue
 						}
@@ -611,7 +675,7 @@ func launch() {
 									}
 								case 5:
 									logEvent("查看日志")
-									win.ShellExecute(window, ptr("open"), ptr("notepad.exe"), ptr("\""+logs+"\""), nil, win.SW_SHOWNORMAL)
+									win.ShellExecute(0, ptr("open"), ptr("notepad.exe"), ptr("\""+logs+"\""), nil, win.SW_SHOWNORMAL)
 								case 6:
 									alert("来去 · v0.7.0-alpha.3")
 								}

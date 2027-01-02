@@ -1442,3 +1442,21 @@ nav button:hover,
 .settings small {
   overflow-wrap: anywhere;
 }
+
+aside .nodeHeading,.addressRow,.nearRow,.connectNode h3,.homeAdd,.connectNode .primary {display:flex;align-items:center;gap:10px}
+aside .nodeHeading {justify-content:space-between}
+aside .nodeHeading button {color:#dfa77e;padding:6px}
+aside .nodeHeading button:hover,.nearRow:hover,.homeAdd:hover {background:#322822}
+.connectNode,.nodeManager {display:grid;gap:15px;min-width:0;color:#f4ede7}
+.nodeManager {max-width:780px;margin:auto}
+.connectNode h2,.nodeManager h2 {font-size:19px;font-weight:550}
+.nodeManager h2:not(:first-child){margin-top:16px}
+.connectNode small,.nodeManager small,.nodeManager p,.connectNode p {display:block;color:#bbb3ad;line-height:1.65;font-size:13px}
+.connectNode input {display:block;min-width:0;width:100%;padding:10px 12px;margin-top:6px;background:#151414;color:#fff;border:1px solid #48413c;border-radius:9px}
+.connectNode button.primary {justify-content:center;min-height:42px}
+.connectNode button:disabled {opacity:.45}
+.nearRow {width:100%;padding:14px;background:#242121;border:1px solid #39332e;border-radius:12px;text-align:left;flex-wrap:wrap}
+.nearRow span {flex:1;min-width:80px;overflow-wrap:anywhere}
+.nearRow button,.nearRow a,.homeAdd,.addressRow button,.connectNode .nearRow span {color:#e6aa82}
+.connectNode .nearRow span{text-align:right}
+.homeAdd {padding:9px 12px;border-radius:8px;margin:12px 0}

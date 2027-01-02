@@ -45,6 +45,7 @@ type identity struct {
 	Peers map[string]peer
 }
 type node struct {
+	beacons        map[string]time.Time // guarded by mu, not persisted or trusted
 	acl            *accessDB
 	ctx            context.Context
 	jobs           sync.WaitGroup

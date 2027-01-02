@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
+	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -699,6 +700,16 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 	if strings.HasPrefix(v.Account, "guest-") && (!temporary || guest.Until <= time.Now().Unix() || a.BlockGuest) {
 		a.Unlock()
 		denied(w)
+		return true
+	}
+	if op == "nearby" {
+		a.Unlock()
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if !lan(net.ParseIP(host)) || r.Method != "GET" {
+			denied(w)
+			return true
+		}
+		reply(w, n.visibleBeacons(time.Now()))
 		return true
 	}
 	quick := temporary && !a.BlockQuick

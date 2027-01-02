@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,7 @@ func (n *node) discover(bind, port string) {
 			}
 			n.mu.Lock()
 			urls := append([]string{}, n.urls...)
-			count := len(n.cfg.Peers)
+
 			n.mu.Unlock()
 			n.acl.Lock()
 			tag := "-"
@@ -53,7 +54,8 @@ func (n *node) discover(bind, port string) {
 			}
 			announce := n.acl.Binding != nil || len(n.acl.codes) > 0
 			n.acl.Unlock()
-			if count > 0 || announce {
+			// Advertise a rotating hint even before pairing. Never include a device name or file path.
+			{
 				msg := []byte("Tofo/3 " + discoveryTag(n.me.ID, time.Now().Unix()/300) + " " + port)
 				if announce {
 					msg = []byte("Tofo/4 " + n.me.ID + "." + tag + " " + port)
@@ -135,6 +137,9 @@ func (n *node) discover(bind, port string) {
 			continue
 		}
 		candidate := "https://" + net.JoinHostPort(src.IP.String(), strconv.Itoa(p))
+		if fields[0] == "Tofo/3" && len(fields[1]) == 24 || fields[0] == "Tofo/4" && len(fields[1]) >= 66 {
+			n.noteBeacon(candidate, time.Now())
+		}
 		var peerID string
 		now := time.Now()
 		slot := now.Unix() / 300
@@ -218,4 +223,46 @@ func (n *node) reconnect(id, candidate string) bool {
 	}
 	fmt.Println("已核验并更新设备地址 " + candidate)
 	return true
+}
+
+// Discovery is a browser navigation hint only. No server-side fetch or implicit grant.
+func (n *node) noteBeacon(addr string, now time.Time) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, self := range n.urls {
+		if self == addr {
+			return
+		}
+	}
+	if n.beacons == nil {
+		n.beacons = map[string]time.Time{}
+	}
+	for a, t := range n.beacons {
+		if now.Sub(t) > 40*time.Second {
+			delete(n.beacons, a)
+		}
+	}
+	if _, ok := n.beacons[addr]; ok || len(n.beacons) < 32 {
+		n.beacons[addr] = now
+	}
+}
+func (n *node) visibleBeacons(now time.Time) []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	result := []string{}
+next:
+	for a, t := range n.beacons {
+		if now.Sub(t) > 40*time.Second {
+			delete(n.beacons, a)
+			continue
+		}
+		for _, self := range n.urls {
+			if self == a {
+				continue next
+			}
+		}
+		result = append(result, a)
+	}
+	sort.Strings(result)
+	return result
 }

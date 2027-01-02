@@ -1,3 +1,4 @@
+import { AddNode, readLinks, type Shortcut } from "./NodeAccess";
 import { bindToken } from "./Account";
 import { VideoPoster } from "./Video";
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
@@ -40,6 +41,7 @@ import {
   type Info,
   type Item,
   api,
+  url,
   state,
   toast,
   useToast,
@@ -70,6 +72,8 @@ const nav = {
   security: ["账号与安全", KeyRound],
   quick: ["快传", Send],
   device: ["节点概览", Monitor],
+  nodes: ["节点管理", Monitor],
+  tasks: ["传输任务", Upload],
   files: ["文件", Folder],
   photo: ["相册", Images],
   media: ["影音", Clapperboard],
@@ -149,14 +153,44 @@ function Workspace({
     inside = category && params.has("folder"),
     flat = category && params.has("all"),
     folders = category && !inside && !flat;
-  const extra = ["home", "recent", "favorites", "spaces", "security"].includes(
-    page,
-  );
+  const extra = [
+    "home",
+    "recent",
+    "favorites",
+    "spaces",
+    "security",
+    "nodes",
+    "tasks",
+  ].includes(page);
   const scope =
     "tofo:" +
     s.Me.ID +
     ":" +
     (s.Account || s.Visitor ? s.Instance?.slice(40) : "guest");
+  const storageKey = scope + ":links";
+  const [links, setLinks] = useState<Shortcut[]>(() => readLinks(storageKey));
+  const [adding, add] = useState(false);
+  function storeLinks(next: Shortcut[]) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setLinks(next);
+      return true;
+    } catch {
+      toast("无法保存，请检查浏览器存储权限");
+      return false;
+    }
+  }
+  function addNode() {
+    toggle(false);
+    add(true);
+  }
+  useEffect(() => {
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") add(false);
+    }
+    if (adding) window.addEventListener("keydown", escape);
+    return () => window.removeEventListener("keydown", escape);
+  }, [adding]);
   function saved(k: string): Item[] {
     return JSON.parse(localStorage.getItem(scope + k) || "[]");
   }
@@ -392,25 +426,72 @@ function Workspace({
     return () => more.disconnect();
   }, [limit, filtered.length, key]);
   const offline = sources.filter((id) => info[id] === null);
+  type Job = { id: number; name: string; destination: string; status: string };
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const seq = useRef(0),
+    transfer = useRef<XMLHttpRequest | null>(null);
+  useEffect(() => () => transfer.current?.abort(), []);
   async function upload(batch: File[]) {
-    if (!canUpload || busy || !batch.length) return;
+    if (!canUpload || transfer.current || !batch.length) return;
+    const queue = batch.map((f) => ({
+      id: ++seq.current,
+      name: f.name,
+      destination: quick
+        ? s.Me.Name + " / 快传"
+        : peers[node].Name + " / " + path,
+      status: "等待中",
+    }));
+    setJobs((old) => [...queue, ...old.slice(0, 100)]);
+    const update = (id: number, status: string) =>
+      setJobs((old) => old.map((j) => (j.id === id ? { ...j, status } : j)));
+    let failures = 0;
     try {
-      for (const f of batch) {
-        progress("正在上传 " + f.name);
-        await api(
-          quick ? "drop" : "upload",
-          {
-            node: quick ? me : node,
-            path: quick ? f.name : join(path, f.name),
-          },
-          f,
-        );
+      for (const [index, f] of batch.entries()) {
+        const id = queue[index].id;
+        progress("上传 " + (index + 1) + "/" + batch.length + " · " + f.name);
+        const xhr = new XMLHttpRequest();
+        transfer.current = xhr;
+        update(id, "上传中");
+        try {
+          await new Promise<void>((resolve, reject) => {
+            xhr.open(
+              "POST",
+              url(quick ? "drop" : "upload", {
+                node: quick ? me : node,
+                path: quick ? f.name : join(path, f.name),
+              }),
+            );
+            xhr.setRequestHeader("X-Tofo", "1");
+            xhr.upload.onprogress = (e) => {
+              if (e.lengthComputable && e.total)
+                update(
+                  id,
+                  Math.floor((100 * e.loaded) / e.total) + "% · 等待确认",
+                );
+            };
+            xhr.onload = () =>
+              xhr.status >= 200 && xhr.status < 300
+                ? resolve()
+                : reject(Error(xhr.responseText.slice(0, 140) || "上传失败"));
+            xhr.onerror = () => reject(Error("网络中断，请核对目标目录"));
+            xhr.onabort = () =>
+              reject(new DOMException("已取消", "AbortError"));
+            xhr.send(f);
+          });
+          update(id, "已完成");
+        } catch (e) {
+          if (e instanceof DOMException && e.name === "AbortError") {
+            for (const item of queue.slice(index)) update(item.id, "已取消");
+            toast("已停止本批上传，请核对已发送的文件");
+            return;
+          }
+          failures++;
+          update(id, "失败 · " + String(e));
+        }
       }
-      toast(quick ? "已添加到本机快传区" : "上传完成");
-      if (quick && selected && selected !== me) go("quick");
-    } catch (e) {
-      toast(e);
+      toast(failures ? failures + " 项失败，请查看传输任务" : "上传完成");
     } finally {
+      transfer.current = null;
       progress("");
       reload();
     }
@@ -476,29 +557,49 @@ function Workspace({
       </button>
     );
   }
+  const onlyQuick = !!(s.Visitor && s.Quick && info[me] && !info[me]?.Shared);
   const sidebar = (
     <aside>
       <Brand />
       {s.Account && <Switcher />}
       <nav>
         {linkTo("home")}
-        {linkTo("favorites")}
-        {linkTo("recent")}
-        <div className="groupname">内容</div>
-        {linkTo("files")}
-        {linkTo("photo")}
-        {linkTo("media")}
-        {linkTo("docs")}
+        {!onlyQuick && (
+          <>
+            {linkTo("favorites")}
+            {linkTo("recent")}
+            <div className="groupname">视图</div>
+            {linkTo("files")}
+            {linkTo("photo")}
+            {linkTo("media")}
+            {linkTo("docs")}
+          </>
+        )}
       </nav>
-      <div className="groupname">节点</div>
+      <div className="groupname nodeHeading">
+        节点
+        <button aria-label="添加节点" title="添加节点" onClick={addNode}>
+          <Plus size={19} />
+        </button>
+      </div>
       <div className="nodeList">
         {ids.map((id) => {
           const Icon = peers[id].Mobile ? Smartphone : Monitor;
           return (
             <button
               key={id}
-              className={"node " + (overview && id === node ? "active" : "")}
-              onClick={() => go("device", id)}
+              className={
+                "node " +
+                ((overview || (files && !!selected)) && id === node
+                  ? "active"
+                  : "")
+              }
+              onClick={() =>
+                go(
+                  !info[id]?.Shared && id === me && s.Quick ? "quick" : "files",
+                  id,
+                )
+              }
             >
               <Icon />
               <span className="truncate">{device(id)}</span>
@@ -509,15 +610,31 @@ function Workspace({
             </button>
           );
         })}
+        {links.map((x) => (
+          <a
+            className="node"
+            key={x.url}
+            href={x.url}
+            title={x.url}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Monitor />
+            <span className="truncate">{x.name}</span>
+            <small>↗</small>
+          </a>
+        ))}
       </div>
       <nav>
-        <div className="groupname">工具</div>
+        {(s.Quick || s.Personal) && <div className="groupname">工具</div>}
         {(s.Quick || s.Personal) && linkTo("quick")}{" "}
+        <div className="groupname">管理</div>
+        {linkTo("nodes")}
+        {linkTo("tasks")}
         {s.Account && (
           <>
             {linkTo("spaces")}
             {linkTo("security")}
-            <button onClick={logout}>切换账号</button>
           </>
         )}
         {s.Personal && linkTo("trash")}
@@ -525,7 +642,7 @@ function Workspace({
       <footer>
         <button onClick={logout}>
           <LogOut />
-          退出登录
+          {s.Account ? "退出或切换账号" : "结束访问"}
         </button>
         <small>Tofo · 0.7.0 α3</small>
       </footer>
@@ -534,6 +651,23 @@ function Workspace({
   return (
     <div className={drawer ? "app drawer" : "app"}>
       {sidebar}
+      {adding && (
+        <Modal close={() => add(false)}>
+          <AddNode
+            known={[
+              location.origin,
+              ...ids.map((id) => peers[id].Addr),
+              ...links.map((x) => x.url),
+            ]}
+            save={(x) => {
+              if (!storeLinks([...links, x])) return;
+              add(false);
+              go("nodes");
+              window.open(x.url, "_blank", "noopener,noreferrer");
+            }}
+          />
+        </Modal>
+      )}
       {drawer && <div className="scrim" onClick={() => toggle(false)} />}
       <main
         onDragOver={(e) => {
@@ -570,7 +704,17 @@ function Workspace({
           >
             <Menu />
           </Button>
-          <h1>{nav[page][0]}</h1>
+          <h1>
+            {files && selected
+              ? peers[selected]?.Name || "节点不可用"
+              : nav[page][0]}
+          </h1>
+          {page === "nodes" && (
+            <Button onClick={addNode}>
+              <Plus />
+              添加节点
+            </Button>
+          )}
           <div className="flex-1" />
           {!extra && (
             <Button
@@ -606,12 +750,111 @@ function Workspace({
             </Button>
           )}
         </header>
-        {busy && <div className="warn">{busy}，请保持网页打开</div>}
+        {busy && (
+          <div className="warn">
+            {busy}　<button onClick={() => go("tasks")}>查看进度</button>　
+            <button onClick={() => transfer.current?.abort()}>取消本批</button>
+          </div>
+        )}
         {extra ? (
           <div className="dashboard">
-            {page === "security" && s.Account ? (
+            {page === "tasks" ? (
+              <section className="nodeManager">
+                <h2>本页上传记录</h2>
+                <small>刷新后记录清空。下载进度请在浏览器中查看。</small>
+                {!jobs.length && <p>暂无上传任务</p>}
+                {jobs.map((j) => (
+                  <div className="nearRow" key={j.id}>
+                    <span>
+                      {j.name}
+                      <small>{j.destination}</small>
+                    </span>
+                    {j.status}
+                  </div>
+                ))}
+                {jobs.length > 0 && !busy && (
+                  <button onClick={() => setJobs([])}>清空记录</button>
+                )}
+              </section>
+            ) : page === "nodes" ? (
+              <section className="nodeManager">
+                <h2>当前可访问的节点</h2>
+                {ids.map((id) => (
+                  <div className="nearRow" key={id}>
+                    {peers[id].Mobile ? <Smartphone /> : <Monitor />}
+                    <span>
+                      <b>{peers[id].Name}</b>
+                      <small>
+                        {id === me ? "当前入口 · " : ""}
+                        {info[id] === null
+                          ? "离线或权限已失效"
+                          : info[id]
+                            ? (info[id]?.Mounts?.length || 0) + " 个共享资源"
+                            : "连接中"}
+                      </small>
+                    </span>
+                    <button onClick={() => go("device", id)}>详情</button>
+                    <button
+                      onClick={() =>
+                        go(
+                          !info[id]?.Shared && id === me && s.Quick
+                            ? "quick"
+                            : "files",
+                          id,
+                        )
+                      }
+                    >
+                      文件
+                    </button>
+                  </div>
+                ))}
+                <h2>快捷入口</h2>
+                {links.map((x) => (
+                  <div key={x.url} className="nearRow">
+                    <Monitor />
+                    <span>
+                      <b>{x.name}</b>
+                      <small>{x.url}</small>
+                    </span>
+                    <a target="_blank" rel="noopener noreferrer" href={x.url}>
+                      打开 ↗
+                    </a>
+                    <button
+                      onClick={() => {
+                        if (
+                          confirm("仅移除此浏览器的快捷入口，原节点授权不变。")
+                        )
+                          storeLinks(links.filter((y) => y !== x));
+                      }}
+                    >
+                      移除
+                    </button>
+                  </div>
+                ))}
+                {!links.length && (
+                  <button className="nearRow" onClick={addNode}>
+                    <Plus size={18} />
+                    添加附近节点或输入地址
+                  </button>
+                )}
+                <h2>在多台设备上使用同一账号</h2>
+                <p>
+                  在新节点的客户端打开「所属空间 →
+                  关联账号」，使用已有账号登录。两端开启网络发现后，同一账号的节点可自动出现在「我的空间」。
+                </p>
+                {s.Account && (
+                  <button
+                    className="nearRow"
+                    onClick={() => go("security", "", "", "authorize")}
+                  >
+                    <KeyRound />
+                    授权新终端登录
+                  </button>
+                )}
+              </section>
+            ) : page === "security" && s.Account ? (
               <Security />
-            ) : page === "spaces" ? (
+            ) : page === "spaces" && s.Account ? (
               <Spaces />
             ) : (
               <>
@@ -623,17 +866,33 @@ function Workspace({
                       <div>{ids.filter((i) => info[i]).length} 个节点在线</div>
                       <button
                         className="primary"
-                        onClick={() => go("files", me)}
+                        onClick={() =>
+                          info[me]?.Shared
+                            ? go("files", me)
+                            : s.Quick || s.Personal
+                              ? go("quick")
+                              : addNode()
+                        }
                       >
-                        浏览资源 →
+                        {info[me]?.Shared
+                          ? "浏览文件"
+                          : s.Quick || s.Personal
+                            ? "打开快传"
+                            : "添加节点"}
                       </button>
                     </section>
-                    <div className="shortcuts">
-                      {linkTo("photo")}
-                      {linkTo("media")}
-                      {linkTo("docs")}
-                    </div>
-                    <h2>最近打开</h2>
+                    {!onlyQuick && (
+                      <div className="shortcuts">
+                        {linkTo("photo")}
+                        {linkTo("media")}
+                        {linkTo("docs")}
+                      </div>
+                    )}
+                    <button className="homeAdd" onClick={addNode}>
+                      <Plus size={17} />
+                      添加节点
+                    </button>
+                    {!onlyQuick && <h2>最近打开</h2>}
                   </>
                 )}
                 {saved(page === "favorites" ? "favorites" : "recent").length ===
@@ -668,7 +927,9 @@ function Workspace({
                   <h2>拖入文件，添加到本机快传区</h2>
                   <p>
                     副本保存在 {s.Me.Name}
-                    ，可随时撤回。已有文件也可从「文件」添加。
+                    {s.Personal
+                      ? "，可随时撤回。已有文件也可从「文件」添加。"
+                      : "，所有获准使用快传的访客均可下载，请勿上传敏感文件。"}
                   </p>
                 </div>
                 <svg className="route" viewBox="0 0 202 82" fill="none">
@@ -1093,6 +1354,7 @@ function Workspace({
       {preview && (
         <Suspense fallback={<div className="toast">正在打开…</div>}>
           <Preview
+            scope={scope}
             key={preview.node + preview.Path}
             x={preview}
             close={() => view(undefined)}
@@ -1172,7 +1434,12 @@ function App() {
           s={s}
           refresh={refresh}
           logout={async () => {
-            await api("logout", {}, {});
+            try {
+              await api("logout", {}, {});
+            } catch (e) {
+              toast(e);
+              return;
+            }
             forgetSession();
             location.hash = "";
             latest.current++;
