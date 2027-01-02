@@ -37,7 +37,7 @@ const (
 func main() {
 	go func() {
 		w := new(app.Window)
-		w.Option(app.Title("Tofo"), app.Decorated(false), app.Size(1000, 666))
+		w.Option(app.Title("Tofo"), app.Decorated(false), app.Size(890, 593))
 		th := material.NewTheme()
 		fonts, err := opentype.ParseCollection(data)
 		if err != nil {
@@ -127,13 +127,15 @@ func main() {
 				label(319, 88, 15, fg, addr)
 				icon(540, 89, 23, ic.ContentContentCopy)
 				box(586, 90, 1, 22, 0, rule)
-				for j, v := range []int{7, 5, 7, 0, 2, 4, 7, 1, 5} {
-					for k := 0; k < 3; k++ {
-						if v&(1<<k) != 0 {
-							box(610+j%3*8+k*2, 90+j/3*8, 2, 6, 0, fg)
-						}
-					}
+				for _, xy := range [][2]int{{610, 90}, {622, 90}, {610, 102}} {
+					x, y := xy[0], xy[1]
+					box(x, y, 9, 9, 0, fg)
+					box(x+1, y+1, 7, 7, 0, bg)
+					box(x+3, y+3, 3, 3, 0, fg)
 				}
+				box(622, 102, 4, 4, 0, fg)
+				box(628, 106, 3, 5, 0, fg)
+				box(622, 108, 3, 3, 0, fg)
 				box(713, 83, 144, 37, 7, c)
 				label(740, 88, 17, bg, "开始来去 ↗")
 				box(545, 171, 1, 333, 0, rule)
