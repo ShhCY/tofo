@@ -6,6 +6,7 @@ permissions:
   contents: read
 jobs:
   android:
+    if: "!contains(github.event.head_commit.message, 'Gio only')"
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,3 +33,25 @@ jobs:
             *.apk
             *.png
             *.xml
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: gio/go.sum
+      - run: |
+          cd gio
+          go build -trimpath -ldflags="-s -w -H windowsgui" -o ../Tofo.exe .
+          cd ..
+          Compress-Archive Tofo.exe,gio/OFL.txt Tofo.zip
+          ./capture.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows
+          path: |
+            *.zip
+            *.png
+            *.log
