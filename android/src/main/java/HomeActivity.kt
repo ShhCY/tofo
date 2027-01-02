@@ -45,6 +45,8 @@ class HomeActivity: ComponentActivity(){
  val prefs by lazy{getSharedPreferences("node",0)}
  var locked by mutableStateOf(false)
  var confirming=false
+ var visible by mutableStateOf(false)
+ override fun onStart(){super.onStart();visible=true}
  fun toast(s:String){android.widget.Toast.makeText(this,s,android.widget.Toast.LENGTH_LONG).show()}
  fun cmd(op:String,id:String="",mode:String="",res:String="",remember:Boolean=false):JSONObject{
  return Core.command(JSONObject().put("Op",op).put("ID",id).put("Mode",mode).put("Resources",res).put("Remember",if(remember)"yes" else "no").toString())
@@ -83,7 +85,7 @@ class HomeActivity: ComponentActivity(){
  if(code==101)prefs.edit().putBoolean("lock",!prefs.getBoolean("lock",false)).apply()
  locked=false
  }}
- override fun onStop(){super.onStop();if(!confirming&&prefs.getBoolean("lock",false))locked=true}
+ override fun onStop(){visible=false;super.onStop();if(!confirming&&prefs.getBoolean("lock",false))locked=true}
  override fun onCreate(b:Bundle?){
  super.onCreate(b);AppRef.app=applicationContext
  window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -122,7 +124,8 @@ val panel=Color(0xff201e1d)
  var mounts by remember{mutableStateOf(0)}
  val speed=remember{mutableStateListOf<Pair<Long,Long>>()}
  val prefs=ctx.prefs
- LaunchedEffect(Unit){
+ LaunchedEffect(ctx.visible){
+ if(!ctx.visible)return@LaunchedEffect
  var a=0L;var b=0L
  while(isActive){
  on=Share.running;addr=Share.lan;status=Share.status
@@ -174,7 +177,7 @@ val panel=Color(0xff201e1d)
  }
  band(70){
  icon(i.PhoneAndroid,36)
- Column(Modifier.weight(1f)){Box(Modifier.clickable{settings("网络服务")}){label((prefs.getString("name",Build.MODEL)?:Build.MODEL).take(13)+" ›",18)};label(if(on)"●  运行中" else status.take(26),14,if(on)Color(0xff78bd80) else fg)}
+ Column(Modifier.weight(1f)){Box(Modifier.clickable{settings("网络服务")}){label((prefs.getString("name",Build.MODEL)?:Build.MODEL).take(13)+" ›",18)};label(if(on&&addr.isNotEmpty())"●  运行中" else status.take(26),14,if(on)Color(0xff78bd80) else fg)}
  Switch(on,{ctx.switch(it)},colors=SwitchDefaults.colors(checkedThumbColor=Color.White,checkedTrackColor=clay,checkedTrackAlpha=1f,uncheckedTrackColor=Color.Gray))
  }
 
@@ -218,6 +221,7 @@ val panel=Color(0xff201e1d)
  band(64){IconButton({back()}){Icon(i.ArrowBack,"返回",tint=fg)};label(listOf("","访问管理","访问设置","所属空间")[page],19);Spacer(Modifier.weight(1f));if(page==1)gear()}
 
 if(!on){gap(30);label("请先启动服务",16,grey)}else if(page==3){
+ if(info.optBoolean("Migration"))action("确认迁移并清除旧配对"){ctx.prompt("确认迁移","旧配对不会恢复，请重新授权资源。"){submit("migrate")}}
  if(!info.optBoolean("Bound"))action("关联账号",true){ctx.prompt("关联账号","请在打开的浏览器中登录，5 分钟内关联此节点。"){ctx.open(true)}}else label("已关联我的空间",16,clay)
  spaces.entries().forEach{id->val room=spaces.obj(id)
  band(62){label(room.optString("Name"));Spacer(Modifier.weight(1f));action(if(room.optBoolean("Paused"))"恢复" else "暂停"){submit("space",id)};action("退出"){ctx.prompt("退出空间","本机文件将保留"){submit("space",id,"leave")}}}}
@@ -276,7 +280,7 @@ if(!on){gap(30);label("请先启动服务",16,grey)}else if(page==3){
  listOf("网络服务","后台运行","外观","语言","应用锁","运行日志","关于").forEachIndexed{j,s->
  if(j==2||j==5){gap(6);line();gap(6)}
  Row(Modifier.fillMaxWidth().height(54.dp).clickable{menu=false;settings(s)},verticalAlignment=Alignment.CenterVertically){
- Canvas(Modifier.size(24.dp)){scale(size.width/24f,pivot=androidx.compose.ui.geometry.Offset.Zero){drawPath(icons[j+3],fg,style=Stroke(1.45f,cap=StrokeCap.Round,join=StrokeJoin.Round))}};Spacer(Modifier.width(16.dp));label(s);Spacer(Modifier.weight(1f));label(listOf("","","深色","跟随系统",if(prefs.getBoolean("lock",false))"开启" else "关闭","","")[j],14,grey);icon(i.ChevronRight,20,grey)}
+ Canvas(Modifier.size(24.dp)){scale(size.width/24f,pivot=androidx.compose.ui.geometry.Offset.Zero){drawPath(icons[j+3],fg,style=Stroke(1.45f,cap=StrokeCap.Round,join=StrokeJoin.Round))}};Spacer(Modifier.width(16.dp));label(s);Spacer(Modifier.weight(1f));label(listOf("","","深色","简体中文",if(prefs.getBoolean("lock",false))"开启" else "关闭","","")[j],14,grey);icon(i.ChevronRight,20,grey)}
  };gap(20)}
  }
  if(hint!="")AlertDialog(onDismissRequest={hint=""},backgroundColor=panel,text={Column(Modifier.verticalScroll(rememberScrollState())){label(hint,14)}},confirmButton={TextButton({hint=""}){label("关闭")}})

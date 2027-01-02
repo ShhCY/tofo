@@ -99,6 +99,7 @@ public class Main extends Activity {
         power=new PowerAccess(this);
         add(new TextView(this),"一加等机型若熄屏断线，请在应用信息中允许后台活动，检查自启动和电池限制。",14);
         button("系统应用信息",v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
+        button("后台运行检测", v -> new AlertDialog.Builder(this).setTitle("本机运行状态").setMessage(Share.status+Share.diagnostics()+"\n电池优化"+(power.exempt()?"已豁免":"未豁免")+"\n请在熄屏后用另一台设备确认局域网可访问。").setPositiveButton("关闭",null).show());
         panel=new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);if("网络服务".equals(page))main.addView(panel);name=field("节点名称",prefs.getString("name",Build.MODEL));
         add(new TextView(this),"网络接口",14);
         network=new Spinner(this);
@@ -106,10 +107,12 @@ public class Main extends Activity {
         controls.add(network);
         port=field("局域网 HTTPS 端口",prefs.getString("port","8443"));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        CheckBox discover=add(new CheckBox(this),"局域网发现",16);discover.setChecked(prefs.getBoolean("discover",true));controls.add(discover);
+        button("证书指纹",v->{try{new AlertDialog.Builder(this).setTitle("SHA-256").setMessage(Core.command("{\"Op\":\"list\"}").getString("Fingerprint")).setPositiveButton("关闭",null).show();}catch(Exception e){message("请先启动服务");}});
         controls.add(button("保存",v->{
           try{int p=Integer.parseInt(port.getText().toString());if(p<1||p>65535)throw new NumberFormatException();}
           catch(Exception ex){message("端口范围 1–65535");return;}
-          prefs.edit().putString("name",name.getText().toString().trim()).putString("port",port.getText().toString()).putString("bind",network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0").apply();finish();
+          prefs.edit().putBoolean("discover",discover.isChecked()).putString("name",name.getText().toString().trim()).putString("port",port.getText().toString()).putString("bind",network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0").apply();finish();
         }));
         keep.setOnCheckedChangeListener((b,c)->prefs.edit().putBoolean("keep",c).apply());
         savePaths();

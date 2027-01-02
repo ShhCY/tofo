@@ -146,6 +146,7 @@ public final class Share extends Service {
             throw new IllegalArgumentException("请使用有效端口");
         return new JSONObject().put("Home",getFilesDir().toString()).put("Name",prefs.getString("name",Build.MODEL))
             .put("IPs",ips).put("Port",port)
+            .put("NoDiscovery",!prefs.getBoolean("discover",true))
             .put("Bind",prefs.getString("bind","0.0.0.0")).put("Quick",prefs.getString("quick",""))
             .put("Mounts",prefs.getString("mounts","[]"));
     }
