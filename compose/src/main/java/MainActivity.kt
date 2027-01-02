@@ -87,6 +87,7 @@ val panel=Color(0xff201e1d)
  val y=size.height*(if(!on) .95f else .39f+.32f*k+.08f*sin(j*.57f+k)+.04f*sin(j*1.72f)-.16f*sin(j*.13f+k)*sin(j*.13f+k))
  if(j==0)moveTo(x,y) else lineTo(x,y)
  }},if(k==0)clay else Color(0xffe0c49c),style=Stroke(1.7.dp.toPx()))
+ }
  gap(8)
  band(44){label("存储空间  ›");Spacer(Modifier.weight(1f));label("64%")}
  LinearProgressIndicator(.64f,Modifier.fillMaxWidth().height(6.dp),color=clay,backgroundColor=Color(0xff49423c),strokeCap=StrokeCap.Round)
