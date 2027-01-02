@@ -3,9 +3,10 @@ on:
   push:
     branches: [verify/home-ui]
 permissions:
-  contents: read
+  contents: write
 jobs:
   android:
+    timeout-minutes: 15
     if: "!contains(github.event.head_commit.message, 'Gio only')"
     runs-on: ubuntu-latest
     steps:
@@ -33,7 +34,14 @@ jobs:
             *.apk
             *.png
             *.xml
+      - name: Save Android evidence
+        if: always()
+        run: |
+          git add *.apk *.png *.xml
+          git -c user.name=tofo-tests -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Android validation"
+          git push origin HEAD:refs/heads/verify/android-${{ github.run_id }}
   windows:
+    timeout-minutes: 6
     if: "!contains(github.event.head_commit.message, 'Collect')"
     runs-on: windows-latest
     steps:
@@ -56,29 +64,10 @@ jobs:
             *.zip
             *.png
             *.log
-  collect:
-    if: contains(github.event.head_commit.message, 'Collect')
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 53231474144
-          path: out
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          github-token: ${{ github.token }}
-          run-id: 53231090196
-          path: out
-      - run: |
-          git config user.name tofo-tests
-          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
-          ls -lR out
-          git add out
-          git commit -m 'UI test outputs'
-          git push origin HEAD:refs/heads/verify/results-${{ github.run_id }}
+      - name: Save Windows evidence
+        if: always()
+        shell: bash
+        run: |
+          git add *.zip *.png
+          git -c user.name=tofo-tests -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Windows validation"
+          git push origin HEAD:refs/heads/verify/windows-${{ github.run_id }}

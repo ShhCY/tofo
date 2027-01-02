@@ -19,10 +19,14 @@ import (
 	"image/color"
 	"math"
 	"os"
+	"strings"
 )
 
 //go:embed subset.ttf
 var data []byte
+
+//go:embed symbols.txt
+var symbols string
 
 func rgb(c int) color.NRGBA { return color.NRGBA{byte(c >> 16), byte(c >> 8), byte(c), 255} }
 
@@ -189,7 +193,20 @@ func main() {
 				}
 				for j, s := range []string{"当前访问", "资源", "所属空间", "网络服务", "后台运行", "运行日志"} {
 					y := 185 + 55*j
-					icon(576, y, 23, [][]byte{ic.DeviceDevices, ic.FileFolder, ic.SocialShare, ic.ActionLanguage, ic.ActionTimeline, ic.ActionDescription}[j])
+					stroke(fg, 1.35, func(p *clip.Path) {
+						for _, seg := range strings.Split(strings.Split(symbols, "\n")[j], "|") {
+							for n, pair := range strings.Fields(seg) {
+								var dx, dy float32
+								fmt.Sscanf(pair, "%f,%f", &dx, &dy)
+								pt := f32.Pt(576+dx, float32(y)+dy)
+								if n == 0 {
+									p.MoveTo(pt)
+								} else {
+									p.LineTo(pt)
+								}
+							}
+						}
+					})
 					label(627, y, 15, fg, s)
 					if j < 5 {
 						box(567, y+41, 299, 1, 0, rule)
