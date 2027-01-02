@@ -23,22 +23,42 @@ $r=New-Object UI+RECT
 $w=$r.r-$r.l
 $b=$r.b-$r.t
 Write-Host $r.l $r.t $w $b
-foreach($s in 'home','stopped','restarted'){
+function Press-Point($x,$y){
+ [UI]::SetCursorPos(($r.l+$x),($r.t+$y))
+ Start-Sleep -Milliseconds 180
+ [UI]::mouse_event(2,0,0,0,0)
+ Start-Sleep -Milliseconds 130
+ [UI]::mouse_event(4,0,0,0,0)
+ Start-Sleep -Milliseconds 450
+}
+function Save-Screen($s){
  $img=New-Object Drawing.Bitmap($w,$b)
  $g=[Drawing.Graphics]::FromImage($img)
  $g.CopyFromScreen($r.l,$r.t,0,0,$img.Size)
  $img.Save("$pwd/Windows-$s.png",[Drawing.Imaging.ImageFormat]::Png)
  $g.Dispose()
  $img.Dispose()
- if($s -ne 'restarted'){
- $xy=[int]($w*230/890)+65536*[int]($b*101/593)
- [UI]::SetCursorPos(($r.l+230),($r.t+101))
- Start-Sleep -Milliseconds 250
- [UI]::mouse_event(2,0,0,0,0)
- Start-Sleep -Milliseconds 150
- [UI]::mouse_event(4,0,0,0,0)
- Start-Sleep 1
- }
 }
+Save-Screen home
+Press-Point 756 20
+Save-Screen settings
+Press-Point 306 202
+Press-Point 665 217
+Save-Screen pending
+Press-Point 265 144
+Save-Screen online
+Press-Point 396 148
+Save-Screen history
+Press-Point 783 93
+Save-Screen policy
+Press-Point 743 164
+Save-Screen disabled
+Press-Point 743 164
+Press-Point 99 88
+Press-Point 131 142
+Press-Point 734 248
+Save-Screen approved
+Press-Point 94 87
+Save-Screen updated
 Stop-Process -Id $p.Id
-if((Get-FileHash Windows-home.png).Hash -eq (Get-FileHash Windows-stopped.png).Hash){throw 'unchanged'}
+if((Get-FileHash Windows-*.png | Sort-Object Hash -Unique).Count -ne 9){throw 'missing state'}
