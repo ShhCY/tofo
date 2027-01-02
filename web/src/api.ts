@@ -10,15 +10,12 @@ const peer = z.object({
 export const state = z.object({
   Instance: z.string().optional(),
   Me: peer,
-  Owner: z.boolean(),
   Personal: z.boolean().optional(),
   Quick:z.boolean().optional(),
   Visitor: z.boolean().optional(),
   Account: z.boolean().optional(),
   Peers: z.record(z.string(), peer).default({}),
   Group: z.string().default("只读访问"),
-  Guest: z.string().optional(),
-  Pending: z.record(z.string(), z.object({ Peer: peer })).default({}),
   URLs: z.array(z.string()).default([]),
 });
 export type State = z.infer<typeof state>;

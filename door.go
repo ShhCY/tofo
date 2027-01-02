@@ -109,6 +109,7 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op string, ctrl b
 		}
 		key := token()
 		a.active[key] = visit{who, key, "", g.Name, min(g.Until, now+43200)}
+		a.seen[key] = now
 		http.SetCookie(w, &http.Cookie{Name: cookie(local), Value: key, Path: "/", Secure: local == "", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 		reply(w, true)
 		return
@@ -125,8 +126,18 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op string, ctrl b
 			resources[d.resource] = d.alias
 		}
 		online := map[string]string{}
+		for key := range a.seen {
+			if _, ok := a.active[key]; !ok {
+				delete(a.seen, key)
+			}
+		}
 		for key, v := range a.active {
-			if v.Until > now && !a.Revoked[v.Terminal] {
+			if v.Until <= now || a.Revoked[v.Terminal] {
+				delete(a.active, key)
+				delete(a.routes, key)
+				continue
+			}
+			if now-a.seen[key] <= 60 {
 				online[fingerprint([]byte(key))] = v.Name
 			}
 		}
@@ -142,7 +153,7 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op string, ctrl b
 				spaces[id] = map[string]any{"Name": s.Name, "Paused": s.Paused, "Source": s.Source}
 			}
 		}
-		reply(w, map[string]any{"Rx": n.rx.Load(), "Tx": n.tx.Load(), "Online": online, "Guest": !a.BlockGuest, "Quick": !a.BlockQuick, "Remember": a.Remember, "Spaces": spaces, "Pending": pending, "Active": a.Trusted, "Resources": resources, "Migration": a.Migration, "Bound": a.Admin != ""})
+		reply(w, map[string]any{"Fingerprint": n.me.ID, "Rx": n.rx.Load(), "Tx": n.tx.Load(), "Online": online, "Guest": !a.BlockGuest, "Quick": !a.BlockQuick, "Remember": a.Remember, "Spaces": spaces, "Pending": pending, "Active": a.Trusted, "Resources": resources, "Migration": a.Migration, "Bound": a.Admin != ""})
 		return
 	case "door-end":
 		for key, v := range a.active {

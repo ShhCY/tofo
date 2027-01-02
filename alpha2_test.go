@@ -242,7 +242,7 @@ func TestA7OfflineRevocation(t *testing.T) {
 	// Restore connectivity with the original TLS identity and updated policy.
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	must(err)
-	srv := &http.Server{Handler: source.route(""), TLSConfig: origin.https.TLSConfig.Clone()}
+	srv := &http.Server{Handler: source.route(), TLSConfig: origin.https.TLSConfig.Clone()}
 	go srv.ServeTLS(ln, "", "")
 	defer srv.Close()
 	y.mu.Lock()

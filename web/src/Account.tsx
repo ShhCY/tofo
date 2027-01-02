@@ -117,7 +117,8 @@ export async function refreshRoutes() {
       delegated.add(msg);
     }
 }
-export let bindToken=location.hash.match(/^#bind=([a-f0-9]{40})$/)?.[1]||"";if(bindToken)history.replaceState(null,"",location.pathname);
+export let bindToken = location.hash.match(/^#bind=([a-f0-9]{40})$/)?.[1] || "";
+if (bindToken) history.replaceState(null, "", location.pathname);
 export function Login({ local }: { local: boolean }) {
   const [items, list] = useState(saved),
     [selected, select] = useState(""),
@@ -341,7 +342,7 @@ export function Login({ local }: { local: boolean }) {
             local && bind ? await sign(terminal, "tofo-node-v2:" + Node) : "",
         },
       );
-      bindToken="";
+      bindToken = "";
       if (remember) {
         const next = { ...items };
         if (selected === "legacy") delete next.legacy;
@@ -454,7 +455,7 @@ export function Login({ local }: { local: boolean }) {
                 checked={bind}
                 onChange={(e) => attach(e.target.checked)}
               />{" "}
-              同时将此节点加入我的空间，关联已启用资源
+              关联此节点并授权访问已启用资源
             </label>
           )}
           <label>
@@ -532,7 +533,7 @@ function Request() {
   return r ? (
     <>
       <strong className="digits">{r.Code}</strong>
-      <p>请在节点的「当前访问」中核对数字并允许访问。</p>
+      <p>请在节点的「访问管理」中核对数字并允许访问。</p>
       <button
         onClick={() => {
           api("door-cancel", {}, { ID: r.ID, Secret: r.Secret }).catch(toast);

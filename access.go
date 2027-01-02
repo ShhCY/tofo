@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"math/big"
-	_ "modernc.org/sqlite"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -95,17 +94,18 @@ type accessDB struct {
 	db *sql.DB
 	registry
 	active     map[string]visit
+	seen       map[string]int64
 	challenges map[string]int64
 	routes     map[string]map[string]string
 }
 
 func openAccess(home string) *accessDB {
-	db, e := sql.Open("sqlite", filepath.Join(home, "access.sqlite"))
+	db, e := sql.Open(sqliteDriver, filepath.Join(home, "access.sqlite"))
 	must(e)
 	db.SetMaxOpenConns(1)
 	_, e = db.Exec("CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY, body BLOB NOT NULL)")
 	must(e)
-	a := &accessDB{flights: map[string]flight{}, routes: map[string]map[string]string{}, db: db, registry: registry{Rooms: map[string]*room{}, Terminals: map[string]string{}, Revoked: map[string]bool{}}, active: map[string]visit{}, challenges: map[string]int64{}}
+	a := &accessDB{seen: map[string]int64{}, flights: map[string]flight{}, routes: map[string]map[string]string{}, db: db, registry: registry{Rooms: map[string]*room{}, Terminals: map[string]string{}, Revoked: map[string]bool{}}, active: map[string]visit{}, challenges: map[string]int64{}}
 	var b []byte
 	e = db.QueryRow("SELECT body FROM policy WHERE id=1").Scan(&b)
 	if e == nil {
@@ -306,6 +306,7 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 		}
 		key = token()
 		a.active[key] = v
+		a.seen[key] = time.Now().Unix()
 		a.routes[key] = map[string]string{}
 		http.SetCookie(w, &http.Cookie{Name: cookie(local), Value: key, Path: "/", HttpOnly: true, Secure: local == "", SameSite: http.SameSiteStrictMode})
 		targets := []string{}
@@ -349,6 +350,7 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 					x.add(v.Account, v.Name)
 					v.Space = id
 					a.active[key] = v
+					a.seen[key] = time.Now().Unix()
 					x.Version++
 				} else {
 					x.Requests[v.Account] = v.Name
@@ -474,6 +476,7 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 		delete(s.Epoch, v.Account)
 		v.Space = ""
 		a.active[key] = v
+		a.seen[key] = time.Now().Unix()
 	case "switch":
 		if s == nil || s.Deleted || s.Members[v.Account] == nil {
 			denied(w)
@@ -482,6 +485,7 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 		a.stopAccess(v.Space, v.Account, v.Terminal)
 		v.Space = in.Space
 		a.active[key] = v
+		a.seen[key] = time.Now().Unix()
 		reply(w, true)
 		return
 	case "revoke":
@@ -505,6 +509,7 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 		a.Rooms[id] = newRoom(in.Name, v)
 		v.Space = id
 		a.active[key] = v
+		a.seen[key] = time.Now().Unix()
 	default:
 		if !admin || s == nil || s.Members[v.Account] == nil || s.Deleted || in.Space == "personal" {
 			denied(w)
@@ -683,6 +688,7 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 		http.Error(w, "登录失效", 401)
 		return true
 	}
+	a.seen[c.Value] = time.Now().Unix()
 	n.lastRequest.Store(time.Now().UnixMilli())
 	s := a.Rooms[v.Space]
 	own := v.Account == a.Admin
@@ -745,7 +751,7 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 	}
 	a.Unlock()
 	if op == "state" {
-		reply(w, map[string]any{"Owner": false, "Personal": own && v.Space == "personal", "Account": !temporary, "Quick": quick, "Visitor": temporary, "Peers": targets, "Instance": n.instance + v.Space + v.Account, "Me": n.me})
+		reply(w, map[string]any{"Personal": own && v.Space == "personal", "Account": !temporary, "Quick": quick, "Visitor": temporary, "Peers": targets, "Instance": n.instance + v.Space + v.Account, "Me": n.me})
 		return true
 	}
 	if id := q.Get("node"); id != "" && id != n.me.ID {
@@ -786,7 +792,7 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 			}
 		}
 	}
-	if op == "quick" || op == "task" || op == "trash" {
+	if op == "quick" || op == "trash" {
 		reply(w, []item{})
 		return true
 	}

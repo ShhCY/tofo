@@ -152,12 +152,9 @@ func main() {
 	port := flag.Int("port", 8443, "局域网端口")
 	bind := flag.String("bind", "0.0.0.0", "监听地址")
 	extra := flag.String("ips", "", "平台提供的网络地址")
-	watch := flag.Bool("watch", false, "跟随启动窗口退出")
+	startup := flag.Bool("startup", false, "登录后启动")
 	flag.Parse()
-	if *watch {
-		go func() { io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
-	}
-	if runtime.GOOS == "windows" && len(os.Args) == 1 {
+	if runtime.GOOS == "windows" && (len(os.Args) == 1 || *startup) {
 		launch()
 		return
 	}
@@ -171,7 +168,7 @@ func main() {
 		log.Fatal(err)
 	}
 }
-func (n *node) route(local string) http.Handler {
+func (n *node) route() http.Handler {
 	sub, _ := fs.Sub(assets, "web/dist")
 	ui := http.FileServer(http.FS(sub))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -183,7 +180,7 @@ func (n *node) route(local string) http.Handler {
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
 		host, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if local != "" && r.Host != local || !lan(net.ParseIP(host)) {
+		if !lan(net.ParseIP(host)) {
 			denied(w)
 			return
 		}
@@ -209,9 +206,6 @@ func (n *node) route(local string) http.Handler {
 		viewer := r.Header.Get("Origin")
 		if viewer != "" {
 			scheme := "https"
-			if local != "" {
-				scheme = "http"
-			}
 			if viewer != scheme+"://"+r.Host {
 				denied(w)
 				return
@@ -227,14 +221,14 @@ func (n *node) route(local string) http.Handler {
 			return
 		}
 		if strings.HasPrefix(op, "enroll-") {
-			n.enroll(w, r, op, local)
+			n.enroll(w, r, op, "")
 			return
 		}
 		if strings.HasPrefix(op, "account-") {
-			n.account(w, r, strings.TrimPrefix(op, "account-"), local)
+			n.account(w, r, strings.TrimPrefix(op, "account-"), "")
 			return
 		}
-		if n.accountFile(w, r, op, local) {
+		if n.accountFile(w, r, op, "") {
 			return
 		}
 		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && r.Header.Get("X-Tofo-Peer") == "1" {
@@ -287,10 +281,6 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	}
 	return true
 }
-func (n *node) info(access string) any {
-	roots, canWrite := n.store.describe(access)
-	return map[string]any{"Mounts": roots, "Me": n.me, "Access": access, "Alias": n.store.alias, "Shared": len(roots) > 0 || n.store.root != nil && access != "quick", "Writable": canWrite || n.store.root != nil && !n.store.ro && access == "write", "Capacity": capacity(n.store.base)}
-}
 func (n *node) get(id string) (peer, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -327,7 +317,6 @@ func (n *node) client(p peer) *http.Client {
 	}
 	return client
 }
-func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) { n.forwardWith(w, r, p, "") }
 func (n *node) forwardWith(w http.ResponseWriter, r *http.Request, p peer, proof string) {
 	q := r.URL.Query()
 

@@ -20,6 +20,7 @@ type options struct {
 	Home, Name, Mounts, Dir, Alias, Quick, Bind, IPs string
 	Port                                             int
 	ReadOnly                                         bool
+	NoDiscovery                                      bool
 }
 type engineInfo struct{ LAN string }
 type engine struct {
@@ -121,8 +122,8 @@ func startEngine(o options) (out *engine, err error) {
 	}
 	e := &engine{n: n, bind: o.Bind, port: port, failed: make(chan error, 2)}
 	n.ctx, e.cancel = context.WithCancel(context.Background())
-	server := func(local string) *http.Server {
-		handler := n.route(local)
+	server := func() *http.Server {
+		handler := n.route()
 		return &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			e.gate.Lock()
 			if e.closed {
@@ -138,12 +139,14 @@ func startEngine(o options) (out *engine, err error) {
 		}), BaseContext: func(net.Listener) context.Context { return n.ctx }, ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 90 * time.Second}
 	}
 
-	e.https = server("")
+	e.https = server()
 	e.https.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, ClientAuth: tls.RequestClientCert}
 
 	n.jobs.Go(func() { e.failed <- e.https.ServeTLS(ln, "", "") })
 	n.jobs.Go(n.syncSpaces)
-	n.jobs.Go(func() { n.discover(o.Bind, port) })
+	if !o.NoDiscovery {
+		n.jobs.Go(func() { n.discover(o.Bind, port) })
+	}
 	return e, nil
 }
 func (d *disk) closeRoots() {

@@ -1,4 +1,4 @@
-import {bindToken} from "./Account";
+import { bindToken } from "./Account";
 import { VideoPoster } from "./Video";
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
@@ -50,7 +50,7 @@ import {
 } from "./api";
 import { Button } from "./components/ui/button";
 import { collections, matches } from "./library";
-import {Overview} from "./Devices";
+import { Overview } from "./Devices";
 import {
   Security,
   Switcher,
@@ -68,19 +68,13 @@ const nav = {
   recent: ["最近", History],
   spaces: ["空间管理", Users],
   security: ["账号与安全", KeyRound],
-  access: ["当前访问", Users],
-  belongs: ["所属空间", House],
-  checks: ["后台运行检测", Activity],
-  account: ["账号", KeyRound],
   quick: ["快传", Send],
   device: ["节点概览", Monitor],
   files: ["文件", Folder],
   photo: ["相册", Images],
   media: ["影音", Clapperboard],
   docs: ["文档", FileText],
-  task: ["传输任务", ArrowRightLeft],
   trash: ["回收站", Trash2],
-  devices: ["节点管理", MonitorSmartphone],
 } as const;
 type Page = keyof typeof nav;
 function Brand() {
@@ -149,34 +143,20 @@ function Workspace({
   const path = params.get("path") || "",
     files = page === "files",
     quick = page === "quick",
-    task = page === "task",
     trash = page === "trash",
-    manage = page === "devices",
     overview = page === "device",
     category = page === "photo" || page === "media" || page === "docs",
     inside = category && params.has("folder"),
     flat = category && params.has("all"),
     folders = category && !inside && !flat;
-  const extra = [
-    "home",
-    "recent",
-    "favorites",
-    "spaces",
-    "security",
-    "access",
-    "belongs",
-    "account",
-    "checks",
-  ].includes(page);
+  const extra = ["home", "recent", "favorites", "spaces", "security"].includes(
+    page,
+  );
   const scope =
     "tofo:" +
     s.Me.ID +
     ":" +
-    (s.Account || s.Visitor
-      ? s.Instance?.slice(40)
-      : s.Owner
-        ? "local"
-        : "guest");
+    (s.Account || s.Visitor ? s.Instance?.slice(40) : "guest");
   function saved(k: string): Item[] {
     return JSON.parse(localStorage.getItem(scope + k) || "[]");
   }
@@ -186,9 +166,7 @@ function Workspace({
     if (k === "recent" || old.length === next.length) next.unshift(x);
     localStorage.setItem(scope + k, JSON.stringify(next.slice(0, 200)));
   }
-  const [mount, chooseMount] = useState("");
-  const [adding, add] = useState(false),
-    [limit, showMore] = useState(80);
+  const [limit, showMore] = useState(80);
   const sentinel = useRef<HTMLDivElement>(null);
   const manual = useRef(false);
   const failures = useRef<Record<string, number>>({});
@@ -204,8 +182,6 @@ function Workspace({
     [busy, progress] = useState(""),
     [preview, view] = useState<Item>(),
     [item, menu] = useState<Item>(),
-    [copy, dest] = useState(""),
-    [target, change] = useState(""),
     [failed, errors] = useState<Record<string, string>>({});
   const input = useRef<HTMLInputElement>(null);
   const reload = () => {
@@ -288,19 +264,14 @@ function Workspace({
     .join("");
   useEffect(() => {
     let live = true;
-    if (extra || manage || overview) return;
+    if (extra || overview) return;
     const fresh = manual.current;
     manual.current = false;
     const controllers = new Map<string, AbortController>();
     async function read(id: string, retry = false) {
-      if (
-        !info[id] ||
-        (!quick && !task && !info[id].Shared) ||
-        controllers.has(id)
-      )
+      if (!info[id] || (!quick && !info[id].Shared) || controllers.has(id))
         return;
-      const op =
-        files || inside ? "list" : quick || trash || task ? page : "scan";
+      const op = files || inside ? "list" : quick || trash ? page : "scan";
       const controller = new AbortController();
       controllers.set(id, controller);
       try {
@@ -352,7 +323,7 @@ function Workspace({
       if (!document.hidden) sources.forEach((id) => read(id));
     };
     poll();
-    const t = task || quick ? setInterval(poll, task ? 2000 : 6000) : undefined;
+    const t = quick ? setInterval(poll, 6000) : undefined;
     document.addEventListener("visibilitychange", poll);
     return () => {
       live = false;
@@ -384,16 +355,14 @@ function Workspace({
     (id) =>
       info[id] === undefined ||
       (!!info[id] &&
-        (quick || task || info[id].Shared) &&
+        (quick || info[id].Shared) &&
         rows[id] === undefined &&
         !failed[id]),
   );
   const filtered = useMemo(
     () =>
       sources
-        .flatMap((id) =>
-          !quick && !task && !info[id]?.Shared ? [] : rows[id] || [],
-        )
+        .flatMap((id) => (!quick && !info[id]?.Shared ? [] : rows[id] || []))
         .filter(
           (x) =>
             x.Name.toLowerCase().includes(filter.toLowerCase()) &&
@@ -448,7 +417,7 @@ function Workspace({
   }
   function open(x: Item) {
     if (folders) return go(page, x.node, x.Path, "folder");
-    if (trash || task) return more(x);
+    if (trash) return more(x);
     if (x.Dir) go("files", x.node, x.Path);
     else {
       mark("recent", x);
@@ -457,32 +426,16 @@ function Workspace({
   }
   function more(x: Item) {
     menu(x);
-    dest("");
-    change(x.Name);
   }
   async function action(op: string, x: Item, to = "") {
     try {
-      if (op === "copy") {
-        const ticket = await api<string>(
-          "grant",
-          { node: x.node, path: x.Path, dest: copy },
-          {},
-        );
-        await api(
-          "copy",
-          { node: copy, to: join(mount, target), source: x.node, ticket },
-          {},
-        );
-        go("task");
-      } else
-        await api(op, { node: x.node, path: x.ID || x.Path || "", to }, {});
+      await api(op, { node: x.node, path: x.ID || x.Path || "", to }, {});
       menu(undefined);
       toast(
         (
           {
             publish: "已添加引用，获准成员可读取此文件",
             delete: "已移至回收站",
-            copy: "目标节点已接收任务",
           } as Record<string, string>
         )[op] || "操作成功",
       );
@@ -508,10 +461,7 @@ function Workspace({
           ? "还没有快传文件"
           : trash
             ? "回收站为空"
-            : task
-              ? "暂无传输任务"
-              : "这里还没有文件";
-  const allowed = ids.filter((id) => info[id]?.Writable);
+            : "这里还没有文件";
   function linkTo(p: Page) {
     const [name, Icon] = nav[p];
     return (
@@ -622,7 +572,7 @@ function Workspace({
           </Button>
           <h1>{nav[page][0]}</h1>
           <div className="flex-1" />
-          {!extra && !manage && (
+          {!extra && (
             <Button
               size="icon"
               variant="ghost"
@@ -845,24 +795,22 @@ function Workspace({
                   <option value="size">大小</option>
                 </select>
               </label>
-              {!task && (
-                <div className="switch">
-                  <button
-                    title="列表"
-                    className={!grid ? "chosen" : ""}
-                    onClick={() => layout(false)}
-                  >
-                    <List />
-                  </button>
-                  <button
-                    title="网格"
-                    className={grid ? "chosen" : ""}
-                    onClick={() => layout(true)}
-                  >
-                    <LayoutGrid />
-                  </button>
-                </div>
-              )}
+              <div className="switch">
+                <button
+                  title="列表"
+                  className={!grid ? "chosen" : ""}
+                  onClick={() => layout(false)}
+                >
+                  <List />
+                </button>
+                <button
+                  title="网格"
+                  className={grid ? "chosen" : ""}
+                  onClick={() => layout(true)}
+                >
+                  <LayoutGrid />
+                </button>
+              </div>
             </div>
             {!grid && !folders && (
               <div className="row labels">
@@ -870,13 +818,7 @@ function Workspace({
                 <span>来源节点</span>
                 <span>大小</span>
                 <span>
-                  {task
-                    ? "状态"
-                    : quick
-                      ? "分享时间"
-                      : trash
-                        ? "删除时间"
-                        : "修改时间"}
+                  {quick ? "分享时间" : trash ? "删除时间" : "修改时间"}
                 </span>
               </div>
             )}
@@ -955,7 +897,7 @@ function Workspace({
                       className="entry"
                     >
                       <div className={"glyph " + kind(x)}>
-                        {kind(x) === "video" && !trash && !task && !off ? (
+                        {kind(x) === "video" && !trash && !off ? (
                           <VideoPoster x={x} />
                         ) : kind(x) === "photo" && !trash && !off ? (
                           <img
@@ -980,17 +922,12 @@ function Workspace({
                                 ? x.Ref
                                   ? "引用"
                                   : "副本"
-                                : task
-                                  ? x.Status
-                                  : x.Original || (!files ? x.Path : "")}
+                                : x.Original || (!files ? x.Path : "")}
                           <span className="mobile-meta">
                             {" "}
                             {device(x.node)} {!x.Dir && size(x.Size)}
                           </span>
                         </small>
-                        {task && x.Status === "复制中" && (
-                          <progress value={x.Done} max={x.Size || 1} />
-                        )}
                       </span>
                     </button>
                     <span className="truncate">{device(x.node)}</span>
@@ -1007,7 +944,7 @@ function Workspace({
                           })}
                     </span>
                     <div className="actions">
-                      {!x.Dir && !off && !task && !trash && (
+                      {!x.Dir && !off && !trash && (
                         <a title="下载" href={link(x, "file", "1")}>
                           <Download />
                         </a>
@@ -1062,162 +999,91 @@ function Workspace({
             <br />
             {item.Original || (!quick && item.Path)}
           </p>
-          {copy ? (
-            <>
-              <label>
-                保存到
-                <select
-                  value={copy}
-                  onChange={(e) => {
-                    dest(e.target.value);
-                    chooseMount(
-                      info[e.target.value]?.Mounts?.find((m) => m.Writable)
-                        ?.Alias || "",
-                    );
-                  }}
-                >
-                  {allowed.map((id) => (
-                    <option key={id} value={id}>
-                      {device(id)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {!!info[copy]?.Mounts?.length && (
-                <label>
-                  资源
-                  <select
-                    value={mount}
-                    onChange={(e) => chooseMount(e.target.value)}
-                  >
-                    {info[copy]?.Mounts?.filter((m) => m.Writable).map((m) => (
-                      <option key={m.Alias}>{m.Alias}</option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <label>
-                目标路径（含文件名，相对资源）
-                <input
-                  value={target}
-                  onChange={(e) => change(e.target.value)}
-                />
-              </label>
-              <Button
-                disabled={
-                  !allowed.includes(copy) ||
-                  (!!info[copy]?.Mounts?.length && !canWrite(copy, mount))
-                }
-                onClick={() => action("copy", item)}
-              >
-                <Check />
-                开始复制
-              </Button>
-            </>
+          {trash ? (
+            <Button
+              onClick={() => {
+                const to = prompt(
+                  "恢复路径，可修改文件夹或名称",
+                  item.Original,
+                );
+                if (to) action("restore", item, to);
+              }}
+            >
+              恢复到…
+            </Button>
           ) : (
             <>
-              {task ? (
-                <>
-                  <p>
-                    {item.Status} · {size(item.Done || 0)} / {size(item.Size)}
-                  </p>
-                  {["准备中", "复制中"].includes(item.Status!) && (
-                    <Button
-                      variant="outline"
-                      onClick={() => action("cancel", item)}
-                    >
-                      取消任务
-                    </Button>
-                  )}
-                </>
-              ) : trash ? (
+              {!item.Dir && (
                 <Button
+                  variant="ghost"
                   onClick={() => {
-                    const to = prompt(
-                      "恢复路径，可修改文件夹或名称",
-                      item.Original,
-                    );
-                    if (to) action("restore", item, to);
+                    mark("favorites", item);
+                    menu(undefined);
                   }}
                 >
-                  恢复到…
+                  <Star />
+                  {saved("favorites").some(
+                    (t) => t.node === item.node && t.Path === item.Path,
+                  )
+                    ? "取消收藏"
+                    : "收藏"}
                 </Button>
-              ) : (
-                <>
-                  {!item.Dir && (
+              )}
+              {!item.Dir && (
+                <Button asChild variant="outline">
+                  <a href={link(item, "file", "1")}>下载到浏览器</a>
+                </Button>
+              )}
+              {item.node === me &&
+                s.Personal &&
+                (quick ? (
+                  <Button
+                    variant="outline"
+                    onClick={() =>
+                      confirm("撤回此条目？已保存的文件不受影响。") &&
+                      action("withdraw", item)
+                    }
+                  >
+                    撤回快传
+                  </Button>
+                ) : (
+                  !item.Dir && (
                     <Button
-                      variant="ghost"
-                      onClick={() => {
-                        mark("favorites", item);
-                        menu(undefined);
-                      }}
+                      variant="outline"
+                      onClick={() =>
+                        confirm(
+                          "添加引用后，所有获准快传成员都可以读取此文件。继续？",
+                        ) && action("publish", item)
+                      }
                     >
-                      <Star />
-                      {saved("favorites").some(
-                        (t) => t.node === item.node && t.Path === item.Path,
-                      )
-                        ? "取消收藏"
-                        : "收藏"}
+                      添加到快传区
                     </Button>
-                  )}
-                  {!item.Dir && (
-                    <Button asChild variant="outline">
-                      <a href={link(item, "file", "1")}>下载到浏览器</a>
-                    </Button>
-                  )}
-                  {item.node === me &&
-                    s.Personal &&
-                    (quick ? (
-                      <Button
-                        variant="outline"
-                        onClick={() =>
-                          confirm("撤回此条目？已保存的文件不受影响。") &&
-                          action("withdraw", item)
-                        }
-                      >
-                        撤回快传
-                      </Button>
-                    ) : (
-                      !item.Dir && (
-                        <Button
-                          variant="outline"
-                          onClick={() =>
-                            confirm(
-                              "添加引用后，所有获准快传成员都可以读取此文件。继续？",
-                            ) && action("publish", item)
-                          }
-                        >
-                          添加到快传区
-                        </Button>
-                      )
-                    ))}
-                  {!quick && !item.Mount && canWrite(item.node, item.Path) && (
-                    <>
-                      <Button
-                        variant="outline"
-                        onClick={() => {
-                          const to = prompt(
-                            "移动或重命名，填写资源内的完整相对路径",
-                            item.Path,
-                          );
-                          if (to && to !== item.Path) action("move", item, to);
-                        }}
-                      >
-                        移动或重命名
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        className="text-red-700"
-                        onClick={() =>
-                          confirm(
-                            "将「" + item.Name + "」移到来源节点回收站？",
-                          ) && action("delete", item)
-                        }
-                      >
-                        移至回收站
-                      </Button>
-                    </>
-                  )}
+                  )
+                ))}
+              {!quick && !item.Mount && canWrite(item.node, item.Path) && (
+                <>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      const to = prompt(
+                        "移动或重命名，填写资源内的完整相对路径",
+                        item.Path,
+                      );
+                      if (to && to !== item.Path) action("move", item, to);
+                    }}
+                  >
+                    移动或重命名
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="text-red-700"
+                    onClick={() =>
+                      confirm("将「" + item.Name + "」移到来源节点回收站？") &&
+                      action("delete", item)
+                    }
+                  >
+                    移至回收站
+                  </Button>
                 </>
               )}
             </>
@@ -1278,7 +1144,8 @@ function App() {
       refresh();
     };
     window.addEventListener("tofo-login", receive);
-    if(bindToken)done(true);else refresh();
+    if (bindToken) done(true);
+    else refresh();
     return () => window.removeEventListener("tofo-login", receive);
   }, []);
   useEffect(() => {
@@ -1296,7 +1163,7 @@ function App() {
         document.removeEventListener("visibilitychange", poll);
       };
     }
-  }, [s?.Owner, s?.Account]);
+  }, [s?.Account]);
   return (
     <>
       {s ? (
@@ -1326,4 +1193,7 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(
- <HashRouter><App /></HashRouter>);
+  <HashRouter>
+    <App />
+  </HashRouter>,
+);

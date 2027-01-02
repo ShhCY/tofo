@@ -53,7 +53,7 @@ type DeviceProps = {
   info: Record<string, Info | null>;
   refresh: () => void;
   go: (
-    p: "device" | "files" | "photo" | "media" | "docs" | "devices" | "quick",
+    p: "device" | "files" | "photo" | "media" | "docs" | "quick",
     id?: string,
     path?: string,
   ) => void;
@@ -155,16 +155,18 @@ export function Overview({
         </>
       ) : i ? (
         <div className="my-6">
-          <Button variant="outline" onClick={() => go("quick", id)}>
-            查看快传
-          </Button>
-          <p className="hint mt-3">
-            {self ? "要资源，请在本机客户端选择文件夹。" : "对方仅开放了快传。"}
-          </p>
+          {(s.Quick || s.Personal) && (
+            <Button variant="outline" onClick={() => go("quick", id)}>
+              查看快传
+            </Button>
+          )}
+          <p className="hint mt-3">当前节点暂无可用共享资源。</p>
         </div>
       ) : (
         <p className="hint my-5">
           {i === null ? "请检查节点是否在线。换网后可更新地址。" : "正在连接…"}
         </p>
       )}
-</div>);}
+    </div>
+  );
+}
