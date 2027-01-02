@@ -13,10 +13,10 @@ import java.util.*;
 
 public class Main extends Activity {
     LinearLayout panel;
-    TextView state, quick;
+    TextView quick;
     Folders folders;
-    Button start, open, stop;
-    EditText name, port,admin;
+    
+    EditText name, port;
     PowerAccess power;
     CheckBox keep;
     Spinner network;
@@ -62,24 +62,6 @@ public class Main extends Activity {
         int selected=options.indexOf(prefs.getString("bind",""));
         if(selected>0)network.setSelection(selected);
     }
-    LinearLayout section(String title) {
-        LinearLayout parent=panel;
-        LinearLayout content=new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(10),0,dp(10),dp(14));
-        content.setVisibility(View.GONE);
-        Button label=button(title+"    ＋",v->{
-            boolean expand=content.getVisibility()!=View.VISIBLE;
-            content.setVisibility(expand?View.VISIBLE:View.GONE);
-            ((Button)v).setText(title+(expand?"    −":"    ＋"));
-        });
-        label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
-        label.setBackgroundColor(0xff202022);
-        label.setPadding(dp(16),0,dp(16),0);
-        parent.addView(content);
-        panel=content;
-        return parent;
-    }
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -96,37 +78,18 @@ public class Main extends Activity {
             prefs.edit().putString("mountsBeforeAlpha2",prefs.getString("mounts","[]")).commit();
         dir=prefs.getString("dir","");
         drop=prefs.getString("quick","");
-        add(new TextView(this),"来去",26).setTextColor(0xffce9665);
-        state=add(new TextView(this),"",15);
-        state.setTextIsSelectable(true);
-        start=button("启动共享",v->startNode());
-        start.setBackgroundColor(0xffce9665);
-        start.setTextColor(0xff151310);
-        open=button("开始来去",v->{
-            if(!Share.local.isEmpty())startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Share.local)).addCategory(Intent.CATEGORY_BROWSABLE));
-        });
-        button("当前访问",v->openLocal("access"));
- button("所属空间",v->openLocal("belongs"));
- stop=button("停止共享",v->{
-            prefs.edit().putBoolean("wanted",false).commit();
-            stopService(new Intent(this,Share.class));
-        });
-        button("复制局域网地址",v->{
-            if(Share.lan.isEmpty())return;
-            getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Tofo",Share.lan));
-            message("地址已复制");
-        });
-        LinearLayout main=section("节点信息");
-        add(new TextView(this),Build.MODEL+"  ·  Android "+Build.VERSION.RELEASE,15);
-        name=field("节点名称",prefs.getString("name",Build.MODEL));
-        panel=main;
-        section("资源");
+        String page=getIntent().getStringExtra("page");
+        Button done=button("‹   "+page,v->finish());
+        done.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+        if(Share.running) add(new TextView(this),"更改共享目录或网络配置前，请先停止服务。",14);
+        LinearLayout main=panel;
+        panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        if("共享资源".equals(page))main.addView(panel);
         folders=new Folders(this);
         quick=add(new TextView(this),"",14);
         controls.add(button("选择快传位置",v->pick(2)));
         controls.add(button("恢复默认快传位置",v->{drop="";savePaths();}));
-        panel=main;
-        section("后台运行");
+        panel=new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);if("后台运行".equals(page))main.addView(panel);
         keep=add(new CheckBox(this),"熄屏时保持连接（增加耗电）",16);
         keep.setChecked(prefs.getBoolean("keep",true));
         controls.add(keep);
@@ -136,18 +99,19 @@ public class Main extends Activity {
         power=new PowerAccess(this);
         add(new TextView(this),"一加等机型若熄屏断线，请在应用信息中允许后台活动，检查自启动和电池限制。",14);
         button("系统应用信息",v->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));
-        panel=main;
-        section("网络服务");
+        panel=new LinearLayout(this); panel.setOrientation(LinearLayout.VERTICAL);if("网络服务".equals(page))main.addView(panel);name=field("节点名称",prefs.getString("name",Build.MODEL));
         add(new TextView(this),"网络接口",14);
         network=new Spinner(this);
         panel.addView(network);
         controls.add(network);
         port=field("局域网 HTTPS 端口",prefs.getString("port","8443"));
         port.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        admin=field("本机管理端口 · 仅限本机",prefs.getString("admin","8444"));
-        admin.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        panel=main;
-        button("运行日志",v->new AlertDialog.Builder(this).setMessage(prefs.getString("events","暂无日志")).setPositiveButton("关闭",null).show());
+        controls.add(button("保存",v->{
+          try{int p=Integer.parseInt(port.getText().toString());if(p<1||p>65535)throw new NumberFormatException();}
+          catch(Exception ex){message("端口范围 1–65535");return;}
+          prefs.edit().putString("name",name.getText().toString().trim()).putString("port",port.getText().toString()).putString("bind",network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0").apply();finish();
+        }));
+        keep.setOnCheckedChangeListener((b,c)->prefs.edit().putBoolean("keep",c).apply());
         savePaths();
     }
     void savePaths() {
@@ -185,36 +149,7 @@ public class Main extends Activity {
             savePaths();
         }catch(Exception e){message("请选择本机存储中可读的子目录，暂不支持云盘。");}
     }
-    void openLocal(String page){
- if(Share.local.isEmpty()){message("请先启动服务");return;}
- startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(Share.local+"&page="+page)).addCategory(Intent.CATEGORY_BROWSABLE));
- }
- void startNode() {
-        try {
-            int p=Integer.parseInt(port.getText().toString()),a=Integer.parseInt(admin.getText().toString());
-            if(a<1||p<1||a>65535||p>65535||a==p)throw new NumberFormatException();
-        }catch(NumberFormatException e){message("请输入两个不同的端口（1–65535）");return;}
-        if((folders.needsStorage()||!drop.isEmpty())&&!permission())return;
-        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission("android.permission.POST_NOTIFICATIONS")!=0)
-            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"},4);
-        String bind=network.getSelectedItemPosition()>0?network.getSelectedItem().toString():"0.0.0.0";
-        prefs.edit().putString("bind",bind).putString("port",port.getText().toString().trim())
-            .putString("name",name.getText().toString().trim())
-            .putString("admin",admin.getText().toString()).putBoolean("wanted",true)
-            .putBoolean("keep",keep.isChecked()).commit();
-        try{startForegroundService(new Intent(this,Share.class));}
-        catch(RuntimeException e){prefs.edit().putBoolean("wanted",false).apply();message("系统不允许启动共享，请检查权限");}
-    }
-    final Runnable tick=new Runnable(){public void run(){
-        state.setText(Share.status+Share.diagnostics());
-        folders.enabled(!Share.running);
-        for(View v:controls)v.setEnabled(!Share.running);
-        start.setVisibility(Share.running?View.GONE:View.VISIBLE);stop.setVisibility(Share.running?View.VISIBLE:View.GONE);
-        open.setEnabled(!Share.local.isEmpty());
-        stop.setEnabled(Share.running);
-        timer.postDelayed(this,600);
-    }};
-    @Override public void onResume(){super.onResume();power.update();addresses();tick.run();}
+    @Override public void onResume(){super.onResume();power.update();addresses();folders.enabled(!Share.running);for(View v:controls)v.setEnabled(!Share.running);}
     @Override public void onDestroy(){power.close();super.onDestroy();}
-    @Override public void onPause(){timer.removeCallbacks(tick);super.onPause();}
+    @Override public void onPause(){super.onPause();}
 }

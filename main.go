@@ -40,41 +40,30 @@ type peer struct {
 	ID, Name, Addr, Access string
 	Mobile                 bool
 }
-type request struct {
-	Peer  peer
-	Until time.Time
-}
 type identity struct {
 	Group string
 	Peers map[string]peer
 }
 type node struct {
-	deposit               string
-	depositUntil          time.Time
-	acl                   *accessDB
-	ctx                   context.Context
-	jobs                  sync.WaitGroup
-	instance, sessionFile string
-	probeAddr             string
-	lastRequest           atomic.Int64
-	videos                videoCache
-	clients               map[string]*http.Client
-	mu                    sync.Mutex
-	me                    peer
-	cert                  tls.Certificate
-	cfg                   identity
-	home, owner, guest    string
-	sessions              map[string]session
-	invites               map[string]time.Time
-	pending               map[string]request
-	store                 *disk
-	tasks                 map[string]*task
-	tickets               map[string]ticket
-	urls                  []string
-}
-type session struct {
-	owner  bool
-	expiry time.Time
+	acl            *accessDB
+	ctx            context.Context
+	jobs           sync.WaitGroup
+	instance       string
+	rx, tx         atomic.Int64
+	bootstrap      string
+	bootstrapUntil int64
+	probeAddr      string
+	lastRequest    atomic.Int64
+	videos         videoCache
+	clients        map[string]*http.Client
+	mu             sync.Mutex
+	me             peer
+	cert           tls.Certificate
+	cfg            identity
+	home           string
+
+	store *disk
+	urls  []string
 }
 
 func token() string                  { b := make([]byte, 20); rand.Read(b); return hex.EncodeToString(b) }
@@ -160,7 +149,6 @@ func main() {
 	alias := flag.String("alias", "共享文件", "共享名称")
 	quick := flag.String("quick", "", "快传目录")
 	ro := flag.Bool("ro", false, "共享目录只读")
-	localPort := flag.Int("local-port", 8444, "本机管理端口")
 	port := flag.Int("port", 8443, "局域网端口")
 	bind := flag.String("bind", "0.0.0.0", "监听地址")
 	extra := flag.String("ips", "", "平台提供的网络地址")
@@ -173,15 +161,12 @@ func main() {
 		launch()
 		return
 	}
-	if *port == 0 && *localPort == 8444 {
-		*localPort = 0
-	}
-	e, err := startEngine(options{Home: *home, Name: *name, Mounts: *mounts, Dir: *root, Alias: *alias, Quick: *quick, ReadOnly: *ro, Port: *port, LocalPort: *localPort, Bind: *bind, IPs: *extra})
+	e, err := startEngine(options{Home: *home, Name: *name, Mounts: *mounts, Dir: *root, Alias: *alias, Quick: *quick, ReadOnly: *ro, Port: *port, Bind: *bind, IPs: *extra})
 	if err != nil {
 		log.Fatal(err)
 	}
 	info := e.info()
-	fmt.Printf("LOCAL %s\nLAN %s\nREAD %s\nID %s\n", info.Local, info.LAN, info.Read, e.n.me.ID)
+	fmt.Printf("LAN %s\nID %s\n", info.LAN, e.n.me.ID)
 	if err := <-e.failed; err != nil {
 		log.Fatal(err)
 	}
@@ -216,27 +201,6 @@ func (n *node) route(local string) http.Handler {
 			return
 		}
 		op := strings.TrimPrefix(r.URL.Path, "/api/")
-		if op == "health" && local != "" && r.Method == "GET" {
-			ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
-			defer cancel()
-			req, _ := http.NewRequestWithContext(ctx, "GET", n.probeAddr+"/api/state", nil)
-			res, err := n.client(n.me).Do(req)
-			if err != nil {
-				http.Error(w, "LAN", 503)
-				return
-			}
-			res.Body.Close()
-			if res.StatusCode != 401 {
-				http.Error(w, "HTTPS", 503)
-				return
-			}
-			n.acl.Lock()
-			w.Header().Set("X-Tofo-Pending", fmt.Sprint(n.pendingAccessLocked()))
-			n.acl.Unlock()
-			w.Header().Set("X-Last-Access", fmt.Sprint(n.lastRequest.Load()))
-			w.WriteHeader(204)
-			return
-		}
 		post := r.Method == "POST"
 		if !post && r.Method != "GET" || post && r.Header.Get("X-Tofo") != "1" {
 			denied(w)
@@ -253,21 +217,13 @@ func (n *node) route(local string) http.Handler {
 				return
 			}
 		}
-		q := r.URL.Query()
+
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			denied(w)
 			return
 		}
-		if op == "receive" || op == "deposit" {
-			n.inbox(w, r, op, local)
-			return
-		}
-		if strings.HasPrefix(op, "check-") {
-			n.check(w, r, op, local)
-			return
-		}
 		if strings.HasPrefix(op, "door-") {
-			n.doorAPI(w, r, op, local)
+			n.doorAPI(w, r, op, false)
 			return
 		}
 		if strings.HasPrefix(op, "enroll-") {
@@ -278,39 +234,11 @@ func (n *node) route(local string) http.Handler {
 			n.account(w, r, strings.TrimPrefix(op, "account-"), local)
 			return
 		}
-		if op != "login" && n.accountFile(w, r, op, local) {
+		if n.accountFile(w, r, op, local) {
 			return
 		}
-		if op == "login" && post {
-			var data struct{ Secret string }
-			if !decode(w, r, &data) {
-				return
-			}
-			own := local != "" && match(data.Secret, n.owner)
-			if !own && (n.acl.bound() || !match(data.Secret, n.guest)) {
-				http.Error(w, "口令无效", 401)
-				return
-			}
-			key := token()
-			n.mu.Lock()
-			for k, s := range n.sessions {
-				if time.Now().After(s.expiry) {
-					delete(n.sessions, k)
-				}
-			}
-			n.sessions[key] = session{own, time.Now().Add(12 * time.Hour)}
-			if own {
-				n.rememberOwners()
-			}
-			n.mu.Unlock()
-			http.SetCookie(w, &http.Cookie{Name: cookie(local), Value: key, Path: "/", HttpOnly: true, Secure: local == "", SameSite: http.SameSiteStrictMode})
-			reply(w, true)
-			return
-		}
-		var caller, access string
-		own := false
 		if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 && r.Header.Get("X-Tofo-Peer") == "1" {
-			caller = fingerprint(r.TLS.PeerCertificates[0].Raw)
+			caller := fingerprint(r.TLS.PeerCertificates[0].Raw)
 			if op == "remote-edit" && post {
 				n.remoteAPI(w, r, caller)
 				return
@@ -327,11 +255,7 @@ func (n *node) route(local string) http.Handler {
 				n.handshake(w, r, caller, host)
 				return
 			}
-			if op == "knock" && post {
-				n.knock(w, r, caller, host)
-				return
-			}
-			p, ok := n.get(caller)
+			_, ok := n.get(caller)
 			if !ok {
 				denied(w)
 				return
@@ -348,126 +272,14 @@ func (n *node) route(local string) http.Handler {
 				n.recvPersonal(w, r, op, caller, proof)
 				return
 			}
-			if n.acl.bound() || p.Access == "identity" {
-				denied(w)
-				return
-			}
-			access = p.Access
-		} else {
-			c, e := r.Cookie(cookie(local))
-			if e != nil || len(c.Value) != 40 {
-				http.Error(w, "请登录", 401)
-				return
-			}
-			n.mu.Lock()
-			s := n.sessions[c.Value]
-			if local != "" && s.expiry.IsZero() {
-				s = n.sessions["sha256:"+fingerprint([]byte(c.Value))]
-			}
-			if op == "logout" && post {
-				delete(n.sessions, c.Value)
-				if local != "" && s.owner {
-					delete(n.sessions, "sha256:"+fingerprint([]byte(c.Value)))
-					n.rememberOwners()
-				}
-			}
-			n.mu.Unlock()
-			if time.Now().After(s.expiry) {
-				http.Error(w, "请重新登录", 401)
-				return
-			}
-			if op == "logout" && post {
-				reply(w, true)
-				return
-			}
-			own = s.owner && local != ""
-			if !own && n.acl.bound() {
-				denied(w)
-				return
-			}
-			access = "read"
-			if own {
-				access = "write"
-			}
-			if op == "state" {
-				n.state(w, own)
-				return
-			}
-			if own && post && n.manage(w, r, op) {
-				return
-			}
-			if id := q.Get("node"); id != "" && id != n.me.ID {
-				if !own {
-					denied(w)
-					return
-				}
-				p, ok := n.get(id)
-				if !ok {
-					bad(w, "设备已移除")
-					return
-				}
-				if op == "compat" && !post && runtime.GOOS != "android" {
-					n.compatible(w, r, &p)
-					return
-				}
-				n.forward(w, r, p)
-				return
-			}
-		}
-		if local == "" {
-			n.lastRequest.Store(time.Now().UnixMilli())
-		}
-		if op == "task" && !own && caller == "" {
-			reply(w, []task{})
-			return
-		}
-		if op == "info" {
-			reply(w, n.info(access))
-			return
-		}
-		if !own && (op == "drop" || op == "withdraw" || op == "publish") {
 			denied(w)
 			return
 		}
-		if caller == "" {
-			caller = n.me.ID
-		}
-		if op == "stream" && !post && caller != n.me.ID {
-			n.sendCopy(w, r, caller)
-			return
-		}
-		if op == "task" && !post {
-			n.taskList(w, caller)
-			return
-		}
-		if post && access != "write" && !(op == "grant" && (access == "read" || strings.HasPrefix(q.Get("path"), "@/")) && caller != n.me.ID) {
-			denied(w)
-			return
-		}
-		if post && n.transfer(w, r, op, caller) {
-			return
-		}
-		if access == "quick" && !(op == "quick" || ((op == "file" || op == "thumb" || op == "poster" || op == "compat") && strings.HasPrefix(q.Get("path"), "@/"))) {
-			denied(w)
-			return
-		}
-		if !post && op == "poster" {
-			n.poster(w, r)
-			return
-		}
-		if !post && op == "compat" {
-			n.compatible(w, r, nil)
-			return
-		}
-		n.store.routeDisk(w, r, op, own || caller != n.me.ID && access == "write")
+
+		http.Error(w, "请登录", 401)
 	})
 }
-func cookie(local string) string {
-	if local == "" {
-		return "__Host-tofo"
-	}
-	return "tofo-" + strings.Split(local, ":")[1]
-}
+func cookie(_ string) string { return "__Host-tofo" }
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(v) != nil {
 		bad(w, "无效请求")
@@ -478,27 +290,6 @@ func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 func (n *node) info(access string) any {
 	roots, canWrite := n.store.describe(access)
 	return map[string]any{"Mounts": roots, "Me": n.me, "Access": access, "Alias": n.store.alias, "Shared": len(roots) > 0 || n.store.root != nil && access != "quick", "Writable": canWrite || n.store.root != nil && !n.store.ro && access == "write", "Capacity": capacity(n.store.base)}
-}
-func (n *node) state(w http.ResponseWriter, own bool) {
-	bound := n.acl.bound()
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	v := map[string]any{"Owner": own, "Me": n.me, "Instance": n.instance}
-	if own {
-		for k, p := range n.pending {
-			if time.Now().After(p.Until) {
-				delete(n.pending, k)
-			}
-		}
-		v["Pending"] = n.pending
-		v["Peers"] = n.cfg.Peers
-		v["Group"] = n.cfg.Group
-		v["URLs"] = n.urls
-		if !bound {
-			v["Guest"] = n.guest
-		}
-	}
-	reply(w, v)
 }
 func (n *node) get(id string) (peer, bool) {
 	n.mu.Lock()
@@ -539,6 +330,7 @@ func (n *node) client(p peer) *http.Client {
 func (n *node) forward(w http.ResponseWriter, r *http.Request, p peer) { n.forwardWith(w, r, p, "") }
 func (n *node) forwardWith(w http.ResponseWriter, r *http.Request, p peer, proof string) {
 	q := r.URL.Query()
+
 	if r.URL.Path != "/api/compat" {
 		q.Del("node")
 	}

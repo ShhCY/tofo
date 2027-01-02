@@ -1,0 +1,28 @@
+plugins {
+ id 'com.android.application' version '8.8.2'
+ id 'org.jetbrains.kotlin.android' version '2.1.10'
+ id 'org.jetbrains.kotlin.plugin.compose' version '2.1.10'
+}
+android {
+ namespace 'io.tofo.app'
+ compileSdk 35
+ sourceSets.main { manifest.srcFile 'AndroidManifest.xml';res.srcDirs=['res']; java.srcDirs=['src/main/java','src/main/legacy'];assets.srcDirs=['src/main/assets','licenses'] }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ defaultConfig { minSdk 30; targetSdk 35; versionCode 9; versionName '0.7.0-alpha.3' }
+ buildFeatures { compose true }
+ buildTypes { release { minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'keep.pro' } }
+}
+dependencies {
+ implementation 'dev.rikka.shizuku:api:13.1.5'
+ implementation 'dev.rikka.shizuku:provider:13.1.5'
+ implementation 'com.google.zxing:core:3.5.3'
+ implementation 'androidx.activity:activity-compose:1.10.1'
+ implementation 'androidx.compose.material:material-icons-extended:1.7.8'
+ implementation 'androidx.compose.material:material:1.7.8'
+}
+tasks.register('legacySources', Sync) {
+ from projectDir
+ include '*.java'
+ into 'src/main/legacy'
+}
+preBuild.dependsOn legacySources

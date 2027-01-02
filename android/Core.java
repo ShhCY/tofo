@@ -17,6 +17,7 @@ final class Core {
     static JSONObject start(JSONObject opts) throws Exception{return new JSONObject(call(1,opts.toString()));}
     static void stop(){call(2,"");}
     static JSONObject network(String ips) throws Exception{return new JSONObject(call(3,ips));}
+    static JSONObject command(String data)throws Exception{return new JSONObject(call(6,data));}
     static String thumbnail(){return call(4,"");}
     static void frame(String data){call(5,data);}
 }

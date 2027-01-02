@@ -117,6 +117,7 @@ export async function refreshRoutes() {
       delegated.add(msg);
     }
 }
+export let bindToken=location.hash.match(/^#bind=([a-f0-9]{40})$/)?.[1]||"";if(bindToken)history.replaceState(null,"",location.pathname);
 export function Login({ local }: { local: boolean }) {
   const [items, list] = useState(saved),
     [selected, select] = useState(""),
@@ -140,12 +141,6 @@ export function Login({ local }: { local: boolean }) {
     [response, answer] = useState(""),
     [backup, file] = useState<File>();
   const [preview, previewSet] = useState<Preview>();
-  useEffect(() => {
-    if (local)
-      api<{ Bound: boolean }>("door-list", {}, {})
-        .then((x) => setBound(x.Bound))
-        .catch(toast);
-  }, [local]);
   useEffect(() => {
     previewSet(undefined);
     if (code.trim().length === 40)
@@ -341,11 +336,12 @@ export function Login({ local }: { local: boolean }) {
           Cert: cert,
           Terminal: pub,
           Code: code.trim(),
-          Bind: local && bind ? "yes" : "no",
+          Bind: local && bind ? bindToken : "no",
           Signature:
             local && bind ? await sign(terminal, "tofo-node-v2:" + Node) : "",
         },
       );
+      bindToken="";
       if (remember) {
         const next = { ...items };
         if (selected === "legacy") delete next.legacy;

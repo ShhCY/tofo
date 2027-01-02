@@ -91,6 +91,11 @@ func nativeCommand(op int, data []byte) (result string) {
 			native.active = nil
 		}
 		return ""
+	case 6:
+		if native.active == nil {
+			return "Error: 请先启动服务"
+		}
+		return native.active.n.control(string(data))
 	case 3:
 		if native.active == nil {
 			return "Error: 未运行"

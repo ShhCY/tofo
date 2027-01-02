@@ -15,7 +15,7 @@ import java.util.concurrent.*;
 import org.json.JSONObject;
 
 public final class Share extends Service {
-    static volatile String status="共享已停止",local="",lan="",health="";
+    static volatile String status="共享已停止",lan="",health="";
     static volatile boolean running;
     static volatile long since,last;
     private static final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
@@ -55,24 +55,7 @@ public final class Share extends Service {
             "\n最近访问　"+(last<=0?"暂无":android.text.format.DateFormat.format("MM-dd HH:mm:ss",last));
     }
     private int pendingRequests;
-    private boolean healthy(String endpoint){
-        try(Socket socket=new Socket()){
-            int port=new URI(endpoint).getPort();
-            socket.connect(new InetSocketAddress("127.0.0.1",port),1500);
-            socket.setSoTimeout(4200);
-            PrintWriter out=new PrintWriter(socket.getOutputStream(),true);
-            out.print("GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:"+port+"\r\nConnection: close\r\n\r\n");
-            out.flush();
-            BufferedReader resp=new BufferedReader(new InputStreamReader(socket.getInputStream()));
-            String statusLine=resp.readLine();
-            if(statusLine==null||!statusLine.startsWith("HTTP/1.1 204"))return false;
-            for(String s=resp.readLine();s!=null&&!s.isEmpty();s=resp.readLine()){
-                if(s.toLowerCase(Locale.ROOT).startsWith("x-tofo-pending:"))pendingRequests=Integer.parseInt(s.substring(s.indexOf(':')+1).trim());
-                if(s.toLowerCase(Locale.ROOT).startsWith("x-last-access:"))last=Long.parseLong(s.substring(s.indexOf(':')+1).trim());
-            }
-            return true;
-        }catch(Exception e){return false;}
-    }
+    private boolean healthy(){try{JSONObject info=Core.command("{\"Op\":\"health\"}");pendingRequests=info.getInt("Pending");last=info.getLong("Last");return true;}catch(Exception e){return false;}}
     @SuppressWarnings("deprecation")
     private void acquireLocks(){
         WifiManager wm=getApplicationContext().getSystemService(WifiManager.class);
@@ -112,7 +95,7 @@ public final class Share extends Service {
     private void notifyStatus(String line,boolean start){
         NotificationManager nm=getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("share","共享服务",NotificationManager.IMPORTANCE_LOW));
-        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,HomeActivity.class),PendingIntent.FLAG_IMMUTABLE);
         Notification notification=new Notification.Builder(this,"share").setContentTitle("来去 Tofo · "+line)
             .setContentText("点此查看状态或停止共享").setContentIntent(open).setOngoing(true)
             .setSmallIcon(android.R.drawable.stat_sys_upload).build();
@@ -159,17 +142,15 @@ public final class Share extends Service {
     }
     private JSONObject config(String ips)throws Exception{
         int port=Integer.parseInt(prefs.getString("port","8443"));
-        int admin=Integer.parseInt(prefs.getString("admin","8444"));
-        if(port<1||admin<1||port>65535||admin>65535||port==admin)
-            throw new IllegalArgumentException("请使用两个不同的有效端口");
+        if(port<1||port>65535)
+            throw new IllegalArgumentException("请使用有效端口");
         return new JSONObject().put("Home",getFilesDir().toString()).put("Name",prefs.getString("name",Build.MODEL))
-            .put("IPs",ips).put("Port",port).put("LocalPort",admin)
+            .put("IPs",ips).put("Port",port)
             .put("Bind",prefs.getString("bind","0.0.0.0")).put("Quick",prefs.getString("quick",""))
             .put("Mounts",prefs.getString("mounts","[]"));
     }
     private synchronized void show(JSONObject info)throws Exception{
         if(stopped)return;
-        local=info.getString("Local");
         String addr=info.getString("LAN").split(",")[0];
         lan=addr.startsWith("https://127.")?"":addr;
         status=(lan.isEmpty()?"等待局域网":"服务运行中\n"+lan);
@@ -185,7 +166,7 @@ public final class Share extends Service {
     }
     private synchronized void retry(String reason){
         if(stopped)return;
-        local=lan="";
+        lan="";
         int wait=Recovery.delay(retries++);
         retryAt=SystemClock.elapsedRealtime()+wait*1000L;
         health="等待恢复";
@@ -216,12 +197,12 @@ public final class Share extends Service {
             }
             if(changed)return;
             renewLock();
-            boolean ok=healthy(local);
+            boolean ok=healthy();
             if(stopped)return;
             if(ok){
                 if(misses>0||retries>0)event("健康检查恢复正常");
                 misses=retries=0;
-                String result=pendingRequests>0?"有访问请求，请打开「当前访问」":"HTTP 与 HTTPS 正常";
+                String result=pendingRequests>0?"有访问请求，请打开「访问管理」":"HTTPS 正常";
                 if(!result.equals(health))notifyStatus(pendingRequests>0?"有访问请求":"正在共享",false);
                 health=result;
             }else{
@@ -252,7 +233,7 @@ public final class Share extends Service {
             if(!prefs.getBoolean("wanted",false)&&!status.startsWith("启动失败")&&!status.startsWith("原生"))status="共享已停止";
             event("服务结束");
         }
-        local=lan="";
+        lan="";
         running=false;
         super.onDestroy();
     }

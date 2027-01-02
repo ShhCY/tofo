@@ -1,4 +1,4 @@
-import { Deposit, ticket, Receive } from "./Inbox";
+import {bindToken} from "./Account";
 import { VideoPoster } from "./Video";
 import { useState, useEffect, useRef, useMemo, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
@@ -50,8 +50,7 @@ import {
 } from "./api";
 import { Button } from "./components/ui/button";
 import { collections, matches } from "./library";
-import { Devices, Overview, AddDevice } from "./Devices";
-import { Access } from "./Access";
+import {Overview} from "./Devices";
 import {
   Security,
   Switcher,
@@ -60,7 +59,6 @@ import {
   Login,
   Spaces,
 } from "./Account";
-import { Checks, checkID } from "./Checks";
 import { House, Star, History, Users, Activity, KeyRound } from "lucide-react";
 import "./style.css";
 const Preview = lazy(() => import("./Preview"));
@@ -229,10 +227,6 @@ function Workspace({
   useEffect(() => {
     if (missing) go("files");
   }, [missing]);
-  const openAdd = () => {
-    toggle(false);
-    add(true);
-  };
   const grouping = folders || page === "photo";
   const key = params.toString();
   useEffect(() => {
@@ -379,7 +373,7 @@ function Workspace({
   }
   const writable = !missing && sources.length === 1 && canWrite(node, path),
     canUpload = quick
-      ? s.Owner || s.Personal
+      ? s.Quick || s.Personal
       : files &&
         (writable ||
           (sources.length === 1 &&
@@ -428,8 +422,7 @@ function Workspace({
     more.observe(sentinel.current);
     return () => more.disconnect();
   }, [limit, filtered.length, key]);
-  const offline = sources.filter((id) => info[id] === null),
-    pending = Object.keys(s.Pending).length;
+  const offline = sources.filter((id) => info[id] === null);
   async function upload(batch: File[]) {
     if (!canUpload || busy || !batch.length) return;
     try {
@@ -530,7 +523,6 @@ function Workspace({
       >
         <Icon />
         {name}
-        {p === "devices" && pending > 0 && <b>{pending}</b>}
       </button>
     );
   }
@@ -570,7 +562,7 @@ function Workspace({
       </div>
       <nav>
         <div className="groupname">工具</div>
-        {!s.Visitor && (!s.Account || s.Personal) && linkTo("quick")}{" "}
+        {(s.Quick || s.Personal) && linkTo("quick")}{" "}
         {s.Account && (
           <>
             {linkTo("spaces")}
@@ -580,24 +572,12 @@ function Workspace({
         )}
         {s.Personal && linkTo("trash")}
       </nav>
-      {s.Owner && (
-        <nav>
-          <div className="groupname">管理</div>
-          {linkTo("task")}
-          {linkTo("trash")}
-          {linkTo("access")}
-          {linkTo("belongs")}
-          {linkTo("devices")}
-          {linkTo("account")}
-          {linkTo("checks")}
-        </nav>
-      )}
       <footer>
         <button onClick={logout}>
           <LogOut />
           退出登录
         </button>
-        <small>Tofo · 0.7.0 α2</small>
+        <small>Tofo · 0.7.0 α3</small>
       </footer>
     </aside>
   );
@@ -676,24 +656,13 @@ function Workspace({
             </Button>
           )}
         </header>
-        {pending > 0 && !manage && (
-          <button className="warn" onClick={() => go("devices")}>
-            有 {pending} 个节点请求配对，前往确认 →
-          </button>
-        )}
         {busy && <div className="warn">{busy}，请保持网页打开</div>}
         {extra ? (
           <div className="dashboard">
             {page === "security" && s.Account ? (
               <Security />
-            ) : page === "access" || page === "belongs" ? (
-              s.Owner && <Access spaces={page === "belongs"} />
             ) : page === "spaces" ? (
               <Spaces />
-            ) : page === "account" ? (
-              <Login local />
-            ) : page === "checks" ? (
-              <Checks />
             ) : (
               <>
                 {page === "home" && (
@@ -735,12 +704,9 @@ function Workspace({
           </div>
         ) : overview ? (
           <Overview id={selected} go={go} s={s} info={info} refresh={reload} />
-        ) : manage ? (
-          <Devices s={s} info={info} refresh={reload} go={go} add={openAdd} />
         ) : (
           <>
-            {quick && s.Owner && <Receive />}
-            {quick && (s.Owner || s.Personal) && (
+            {quick && (s.Quick || s.Personal) && (
               <button
                 className={"hero " + (drag ? "over" : "")}
                 onClick={() => input.current?.click()}
@@ -1082,32 +1048,11 @@ function Workspace({
                         ? "在线节点分享的文件会出现在这里。"
                         : ""}
                 </p>
-                {!loading &&
-                  (files || quick) &&
-                  s.Owner &&
-                  !ids.slice(1).length && (
-                    <button
-                      className="text-primary mt-4"
-                      onClick={() => go("account")}
-                    >
-                      登录账号以访问我的空间 →
-                    </button>
-                  )}
               </div>
             )}
           </>
         )}
       </main>
-      {adding && (
-        <Modal close={() => add(false)}>
-          <AddDevice
-            key={s.Me.ID}
-            s={s}
-            refresh={reload}
-            close={() => add(false)}
-          />
-        </Modal>
-      )}
       {item && (
         <Modal close={() => menu(undefined)}>
           <h2 className="break-all pr-8">{item.Name}</h2>
@@ -1220,28 +1165,8 @@ function Workspace({
                       <a href={link(item, "file", "1")}>下载到浏览器</a>
                     </Button>
                   )}
-                  {!item.Dir && s.Owner && (
-                    <Button
-                      variant="outline"
-                      disabled={!allowed.length}
-                      onClick={() => {
-                        change(
-                          !quick && allowed[0] === item.node
-                            ? "副本-" + item.Name
-                            : item.Name,
-                        );
-                        chooseMount(
-                          info[allowed[0]]?.Mounts?.find((m) => m.Writable)
-                            ?.Alias || "",
-                        );
-                        dest(allowed[0]);
-                      }}
-                    >
-                      {allowed.length ? "复制到节点…" : "没有可写目录"}
-                    </Button>
-                  )}
                   {item.node === me &&
-                    s.Owner &&
+                    s.Personal &&
                     (quick ? (
                       <Button
                         variant="outline"
@@ -1320,22 +1245,8 @@ function Workspace({
     </div>
   );
 }
-const owner = location.hash.startsWith("#owner=")
-    ? location.hash.slice(7).split("&")[0]
-    : "",
-  invited = location.hash.startsWith("#pair=");
-if (owner)
-  history.replaceState(
-    null,
-    "",
-    location.pathname +
-      (location.hash.includes("&page=")
-        ? "#/?page=" + location.hash.split("&page=")[1]
-        : ""),
-  );
 function App() {
   const [s, set] = useState<State>(),
-    [secret, enter] = useState(""),
     [ready, done] = useState(false);
   const latest = useRef(0);
   const refresh = async () => {
@@ -1362,28 +1273,16 @@ function App() {
       if (current === latest.current) done(true);
     }
   };
-  async function login(Secret: string) {
-    try {
-      await api("login", {}, { Secret });
-      enter("");
-    } catch (e) {
-      toast(e);
-    }
-    await refresh();
-  }
   useEffect(() => {
     const receive = () => {
       refresh();
     };
     window.addEventListener("tofo-login", receive);
-    if (owner) {
-      forgetSession();
-      login(owner);
-    } else refresh();
+    if(bindToken)done(true);else refresh();
     return () => window.removeEventListener("tofo-login", receive);
   }, []);
   useEffect(() => {
-    if (s || location.hostname === "127.0.0.1") {
+    if (s) {
       const poll = () => {
         if (!document.hidden) {
           if (s?.Account) refreshRoutes().catch(() => {});
@@ -1417,32 +1316,7 @@ function App() {
         ready && (
           <div className="login">
             <div className="welcomeLogin">
-              <Login local={false} />
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  login(secret);
-                }}
-              >
-                <Brand />
-                <details>
-                  <summary>旧版只读访问</summary>
-                  <p className="hint">
-                    {invited
-                      ? "请在本机 Tofo 的节点管理页粘贴此邀请链接，完成配对。"
-                      : "输入来源节点提供的只读口令。管理本机请从客户端开始来去。"}
-                  </p>
-                  <input
-                    type="password"
-                    autoComplete="current-password"
-                    required
-                    placeholder="访问口令"
-                    value={secret}
-                    onChange={(e) => enter(e.target.value)}
-                  />
-                  <Button>登录</Button>
-                </details>
-              </form>
+              <Login local={!!bindToken} />
             </div>
           </div>
         )
@@ -1452,19 +1326,4 @@ function App() {
   );
 }
 createRoot(document.getElementById("root")!).render(
-  <HashRouter>
-    {ticket ? (
-      <div className="login">
-        <Deposit />
-        <Toast />
-      </div>
-    ) : checkID ? (
-      <div className="login">
-        <Checks />
-        <Toast />
-      </div>
-    ) : (
-      <App />
-    )}
-  </HashRouter>,
-);
+ <HashRouter><App /></HashRouter>);

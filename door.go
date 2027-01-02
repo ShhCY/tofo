@@ -28,13 +28,13 @@ func digits() string {
 	must(e)
 	return fmt.Sprintf("%06d", x.Int64())
 }
-func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op, local string) {
+func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op string, ctrl bool) {
 	var in struct{ ID, Secret, Mode, Resources, Remember string }
 	if r.Method != "POST" || !decode(w, r, &in) {
 		return
 	}
 	a := n.acl
-	ctrl := n.localControl(r, local)
+	const local = ""
 	a.Lock()
 	defer a.Unlock()
 	now := time.Now().Unix()
@@ -51,6 +51,10 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op, local string)
 	x := a.requests[in.ID]
 	switch op {
 	case "door-request":
+		if a.BlockGuest {
+			bad(w, "本节点已关闭免账号访问")
+			return
+		}
 		if len(a.requests) >= 32 {
 			bad(w, "请求过多，请稍后再试")
 			return
@@ -71,6 +75,14 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op, local string)
 		return
 	case "door-poll":
 		var who string
+		if a.BlockGuest {
+			denied(w)
+			return
+		}
+		if in.ID == "resume" && !a.Remember {
+			reply(w, false)
+			return
+		}
 		if in.ID == "resume" {
 			if c, e := r.Cookie("tofoTrusted"); e == nil {
 				who = "guest-" + fingerprint([]byte(c.Value))
@@ -112,6 +124,12 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op, local string)
 		for _, d := range n.resources() {
 			resources[d.resource] = d.alias
 		}
+		online := map[string]string{}
+		for key, v := range a.active {
+			if v.Until > now && !a.Revoked[v.Terminal] {
+				online[fingerprint([]byte(key))] = v.Name
+			}
+		}
 		pending := []*door{}
 		for _, p := range a.requests {
 			if p.account == "" {
@@ -124,15 +142,50 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op, local string)
 				spaces[id] = map[string]any{"Name": s.Name, "Paused": s.Paused, "Source": s.Source}
 			}
 		}
-		reply(w, map[string]any{"Spaces": spaces, "Pending": pending, "Active": a.Trusted, "Resources": resources, "Migration": a.Migration, "Bound": a.Admin != ""})
+		reply(w, map[string]any{"Rx": n.rx.Load(), "Tx": n.tx.Load(), "Online": online, "Guest": !a.BlockGuest, "Quick": !a.BlockQuick, "Remember": a.Remember, "Spaces": spaces, "Pending": pending, "Active": a.Trusted, "Resources": resources, "Migration": a.Migration, "Bound": a.Admin != ""})
 		return
+	case "door-end":
+		for key, v := range a.active {
+			if fingerprint([]byte(key)) == in.ID {
+				a.stopAccess("", v.Account, v.Terminal)
+				delete(a.active, key)
+				delete(a.routes, key)
+			}
+		}
+	case "door-policy":
+		switch in.ID {
+		case "guest":
+			a.BlockGuest = in.Mode != "on"
+		case "quick":
+			a.BlockQuick = in.Mode != "on"
+		case "remember":
+			a.Remember = in.Mode == "on"
+		default:
+			denied(w)
+			return
+		}
+		if a.BlockGuest || (in.ID == "remember" && !a.Remember) {
+			clear(a.Trusted)
+			clear(a.requests)
+		}
+		for key, v := range a.active {
+			if strings.HasPrefix(v.Account, "guest-") {
+				a.stopAccess("", v.Account, v.Terminal)
+				if _, ok := a.Trusted[v.Account]; !ok {
+					delete(a.active, key)
+				}
+			}
+		}
 	case "door-approve":
-		if x == nil || x.account != "" {
+		if a.BlockGuest || x == nil || x.account != "" {
 			bad(w, "请求已失效")
 			return
 		}
 		modes := map[string]string{}
 		for _, id := range strings.Split(in.Resources, ",") {
+			if id == "" && !a.BlockQuick && in.Resources == "" {
+				break
+			}
 			if !n.validResource(id, "read") {
 				bad(w, "请选择资源")
 				return
@@ -143,7 +196,7 @@ func (n *node) doorAPI(w http.ResponseWriter, r *http.Request, op, local string)
 			}
 		}
 		until := now + 43200
-		if in.Remember == "yes" {
+		if a.Remember && in.Remember == "yes" {
 			until = now + 2592000
 			x.remember = true
 		}

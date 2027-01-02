@@ -45,12 +45,13 @@ type room struct {
 	Until               int64
 }
 type registry struct {
-	Pending   map[string]string
-	Owners    map[string]string
-	IDs       map[string]string
-	Migration bool
-	Binding   *binding
-	Trusted   map[string]grant
+	BlockGuest, BlockQuick, Remember bool
+	Pending                          map[string]string
+	Owners                           map[string]string
+	IDs                              map[string]string
+	Migration                        bool
+	Binding                          *binding
+	Trusted                          map[string]grant
 
 	Admin     string
 	Rooms     map[string]*room
@@ -96,7 +97,6 @@ type accessDB struct {
 	active     map[string]visit
 	challenges map[string]int64
 	routes     map[string]map[string]string
-	checks     map[string]*checkRun
 }
 
 func openAccess(home string) *accessDB {
@@ -105,7 +105,7 @@ func openAccess(home string) *accessDB {
 	db.SetMaxOpenConns(1)
 	_, e = db.Exec("CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY, body BLOB NOT NULL)")
 	must(e)
-	a := &accessDB{flights: map[string]flight{}, routes: map[string]map[string]string{}, db: db, registry: registry{Rooms: map[string]*room{}, Terminals: map[string]string{}, Revoked: map[string]bool{}}, active: map[string]visit{}, challenges: map[string]int64{}, checks: map[string]*checkRun{}}
+	a := &accessDB{flights: map[string]flight{}, routes: map[string]map[string]string{}, db: db, registry: registry{Rooms: map[string]*room{}, Terminals: map[string]string{}, Revoked: map[string]bool{}}, active: map[string]visit{}, challenges: map[string]int64{}}
 	var b []byte
 	e = db.QueryRow("SELECT body FROM policy WHERE id=1").Scan(&b)
 	if e == nil {
@@ -145,22 +145,6 @@ func verifyKey(pub, msg, sig string) bool {
 
 type accountInput struct{ Account, Terminal, Name, Cert, Proof, Nonce, Space, Member, Resource, Mode, Code, Bind, Signature string }
 
-func (n *node) localControl(r *http.Request, local string) bool {
-	if local == "" {
-		return false
-	}
-	c, e := r.Cookie(cookie(local))
-	if e != nil {
-		return false
-	}
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	s := n.sessions[c.Value]
-	if s.expiry.IsZero() {
-		s = n.sessions["sha256:"+fingerprint([]byte(c.Value))]
-	}
-	return s.owner && time.Now().Before(s.expiry)
-}
 func newRoom(name string, v visit) *room {
 	return &room{Version: 1, Epoch: map[string]string{v.Account: token()}, Links: map[string]bool{}, Name: name, Members: map[string]*membership{v.Account: {v.Name, map[string]string{}}}, Requests: map[string]string{}}
 }
@@ -174,7 +158,7 @@ func resourceID(d *disk) string { return d.resource }
 func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string) {
 	a := n.acl
 	now := time.Now().Unix()
-	ctrl := n.localControl(r, local)
+
 	var in accountInput
 	if r.Method == "POST" {
 		if !decode(w, r, &in) {
@@ -256,6 +240,18 @@ func (n *node) account(w http.ResponseWriter, r *http.Request, op, local string)
 			return
 		}
 		v = visit{in.Account, in.Terminal, "", in.Name, now + 43200}
+		ctrl := match(in.Bind, n.bootstrap) && now < n.bootstrapUntil
+		if in.Bind != "" && in.Bind != "no" && !ctrl {
+			bad(w, "本机关联已过期，请从客户端重新打开")
+			return
+		}
+		if ctrl {
+			n.bootstrap = ""
+			if !verifyKey(in.Terminal, "tofo-node-v2:"+n.me.ID, in.Signature) {
+				denied(w)
+				return
+			}
+		}
 		if a.Admin == "" && ctrl && in.Bind != "no" && in.Code == "" {
 
 			a.Admin = v.Account
@@ -687,12 +683,19 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 		http.Error(w, "登录失效", 401)
 		return true
 	}
+	n.lastRequest.Store(time.Now().UnixMilli())
 	s := a.Rooms[v.Space]
 	own := v.Account == a.Admin
 	view := &disk{mu: n.store.mu}
 	writable := map[string]bool{}
 	upload := map[string]bool{}
 	guest, temporary := a.Trusted[v.Account]
+	if strings.HasPrefix(v.Account, "guest-") && (!temporary || guest.Until <= time.Now().Unix() || a.BlockGuest) {
+		a.Unlock()
+		denied(w)
+		return true
+	}
+	quick := temporary && !a.BlockQuick
 	if temporary && guest.Until > time.Now().Unix() {
 		for _, d := range n.resources() {
 			if mode := guest.Modes[d.resource]; mode != "" {
@@ -742,7 +745,7 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 	}
 	a.Unlock()
 	if op == "state" {
-		reply(w, map[string]any{"Owner": false, "Personal": own && v.Space == "personal", "Account": !temporary, "Visitor": temporary, "Peers": targets, "Instance": n.instance + v.Space + v.Account, "Me": n.me})
+		reply(w, map[string]any{"Owner": false, "Personal": own && v.Space == "personal", "Account": !temporary, "Quick": quick, "Visitor": temporary, "Peers": targets, "Instance": n.instance + v.Space + v.Account, "Me": n.me})
 		return true
 	}
 	if id := q.Get("node"); id != "" && id != n.me.ID {
@@ -765,6 +768,10 @@ func (n *node) accountFile(w http.ResponseWriter, r *http.Request, op, local str
 			write = write || roots[i].Writable
 		}
 		reply(w, map[string]any{"Mounts": roots, "Shared": len(roots) > 0, "Writable": write, "Me": n.me, "Capacity": [2]int{}, "Access": "read", "Alias": "资源"})
+		return true
+	}
+	if quick && ((op == "quick" && r.Method == "GET") || (op == "drop" && r.Method == "POST") || ((op == "file" || op == "thumb") && r.Method == "GET" && strings.HasPrefix(q.Get("path"), "@/"))) {
+		n.store.routeDisk(w, r, op, op == "drop")
 		return true
 	}
 	if own && v.Space == "personal" {

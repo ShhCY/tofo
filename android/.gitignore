@@ -1,0 +1,5 @@
+build/
+.gradle/
+src/main/legacy/
+src/main/jniLibs/
+local.properties

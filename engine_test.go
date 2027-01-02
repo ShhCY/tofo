@@ -3,9 +3,6 @@ package main
 import (
 	"io"
 	"net"
-	"net/http"
-	"os"
-	"strings"
 	"testing"
 	"time"
 )
@@ -22,7 +19,7 @@ func TestEngineRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, err := net.Dial("tcp", e.local)
+		c, err := net.Dial("tcp", "127.0.0.1:"+e.port)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -36,46 +33,9 @@ func TestEngineRecovery(t *testing.T) {
 			t.Fatal("stop hung")
 		}
 		c.Close()
-		if conn, err := net.DialTimeout("tcp", e.local, time.Second); err == nil {
+		if conn, err := net.DialTimeout("tcp", "127.0.0.1:"+e.port, time.Second); err == nil {
 			conn.Close()
 			t.Fatal("listener still open")
-		}
-	}
-}
-
-func TestRestartDoesNotRestoreGuests(t *testing.T) {
-	o := options{Home: t.TempDir(), Bind: "127.0.0.1"}
-	e, err := startEngine(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer e.stop()
-	n := e.n
-	n.loadOwners(8444)
-	owner, guest, expired := token(), token(), token()
-	n.sessions[owner] = session{true, time.Now().Add(time.Hour)}
-	n.sessions[guest] = session{false, time.Now().Add(time.Hour)}
-	n.sessions[expired] = session{true, time.Now().Add(-time.Hour)}
-	n.rememberOwners()
-	data, err := os.ReadFile(n.sessionFile)
-	if err != nil || strings.Contains(string(data), owner) {
-		t.Fatal("unsafe session storage")
-	}
-	n.sessions = map[string]session{}
-	n.loadOwners(8444)
-	if len(n.sessions) != 1 {
-		t.Fatal("incorrect restored session count")
-	}
-	for _, k := range []string{owner, guest, expired, "sha256:" + fingerprint([]byte(owner))} {
-		req, _ := http.NewRequest("GET", "http://"+e.local+"/api/state", nil)
-		req.AddCookie(&http.Cookie{Name: cookie(e.local), Value: k})
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if (k == owner) != (resp.StatusCode == 200) {
-			t.Fatal("incorrect restored authorization")
 		}
 	}
 }

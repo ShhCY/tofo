@@ -1,0 +1,2 @@
+-keep class io.tofo.app.** { *; }
+-keep class rikka.shizuku.** { *; }

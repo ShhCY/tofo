@@ -280,10 +280,7 @@ func TestA5ExpiredInviteAndNoBind(t *testing.T) {
 	s.Until = time.Now().Unix() - 1
 	a.Rooms[sid] = s
 	a.Unlock()
-	local := e.local
-	n.mu.Lock()
-	n.sessions["local"] = session{true, time.Now().Add(time.Minute)}
-	n.mu.Unlock()
+	local := ""
 	signin := func(code string) int {
 		nonce := token()
 		a.Lock()
