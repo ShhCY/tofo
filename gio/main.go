@@ -299,7 +299,7 @@ func main() {
 						btn(0, 0, 0, 890, 593)
 						box(543, 48, 314, 397, 15, panel)
 						for j, s := range settings {
-							y := 63 + 48*j + 16*(j/2)
+							y := 63 + 48*j + 16*min(j/2,1)
 							if j >= 5 {
 								y += 16
 							}
