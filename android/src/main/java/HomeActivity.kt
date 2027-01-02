@@ -45,8 +45,8 @@ class HomeActivity: ComponentActivity(){
  val prefs by lazy{getSharedPreferences("node",0)}
  var locked by mutableStateOf(false)
  var confirming=false
- var visible by mutableStateOf(false)
- override fun onStart(){super.onStart();visible=true}
+ var uiForeground by mutableStateOf(false)
+ override fun onStart(){super.onStart();uiForeground=true}
  fun toast(s:String){android.widget.Toast.makeText(this,s,android.widget.Toast.LENGTH_LONG).show()}
  fun cmd(op:String,id:String="",mode:String="",res:String="",remember:Boolean=false):JSONObject{
  return Core.command(JSONObject().put("Op",op).put("ID",id).put("Mode",mode).put("Resources",res).put("Remember",if(remember)"yes" else "no").toString())
@@ -85,7 +85,7 @@ class HomeActivity: ComponentActivity(){
  if(code==101)prefs.edit().putBoolean("lock",!prefs.getBoolean("lock",false)).apply()
  locked=false
  }}
- override fun onStop(){visible=false;super.onStop();if(!confirming&&prefs.getBoolean("lock",false))locked=true}
+ override fun onStop(){uiForeground=false;super.onStop();if(!confirming&&prefs.getBoolean("lock",false))locked=true}
  override fun onCreate(b:Bundle?){
  super.onCreate(b);AppRef.app=applicationContext
  window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -124,8 +124,8 @@ val panel=Color(0xff201e1d)
  var mounts by remember{mutableStateOf(0)}
  val speed=remember{mutableStateListOf<Pair<Long,Long>>()}
  val prefs=ctx.prefs
- LaunchedEffect(ctx.visible){
- if(!ctx.visible)return@LaunchedEffect
+ LaunchedEffect(ctx.uiForeground){
+ if(!ctx.uiForeground)return@LaunchedEffect
  var a=0L;var b=0L
  while(isActive){
  on=Share.running;addr=Share.lan;status=Share.status
@@ -177,7 +177,7 @@ val panel=Color(0xff201e1d)
  }
  band(70){
  icon(i.PhoneAndroid,36)
- Column(Modifier.weight(1f)){Box(Modifier.clickable{settings("网络服务")}){label((prefs.getString("name",Build.MODEL)?:Build.MODEL).take(13)+" ›",18)};label(if(on&&addr.isNotEmpty())"●  运行中" else status.take(26),14,if(on)Color(0xff78bd80) else fg)}
+ Column(Modifier.weight(1f)){Box(Modifier.clickable{settings("网络服务")}){label((prefs.getString("name",Build.MODEL)?:Build.MODEL).take(13)+" ›",18)};label(if(on&&addr.isNotEmpty())"●  运行中" else status.take(18),14,if(on)Color(0xff78bd80) else fg)}
  Switch(on,{ctx.switch(it)},colors=SwitchDefaults.colors(checkedThumbColor=Color.White,checkedTrackColor=clay,checkedTrackAlpha=1f,uncheckedTrackColor=Color.Gray))
  }
 
