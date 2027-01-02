@@ -34,6 +34,7 @@ jobs:
             *.png
             *.xml
   windows:
+    if: "!contains(github.event.head_commit.message, 'Collect')"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,3 +56,29 @@ jobs:
             *.zip
             *.png
             *.log
+  collect:
+    if: contains(github.event.head_commit.message, 'Collect')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53231130961
+          path: out
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53231090196
+          path: out
+      - run: |
+          git config user.name tofo-tests
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          ls -lR out
+          git add out
+          git commit -m 'UI test outputs'
+          git push origin HEAD:refs/heads/verify/results-${{ github.run_id }}
