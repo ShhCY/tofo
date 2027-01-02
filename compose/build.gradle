@@ -7,7 +7,7 @@ android {
  namespace 'app.tofo.check'
  compileSdk 35
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
- defaultConfig { minSdk 26; targetSdk 35; versionCode 1; versionName 'ui-check' }
+ defaultConfig { minSdk 26; targetSdk 35; versionCode 2; versionName 'ui-check-2' }
  buildFeatures { compose true }
  buildTypes { release { minifyEnabled true; shrinkResources true; signingConfig signingConfigs.debug; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt') } }
 }

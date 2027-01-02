@@ -3,7 +3,7 @@ on:
   push:
     branches: [verify/home-ui]
 permissions:
-  contents: read
+  contents: write
 jobs:
   android:
     timeout-minutes: 15
@@ -34,9 +34,16 @@ jobs:
             *.apk
             *.png
             *.xml
+      - name: Save validation evidence
+        if: always()
+        shell: bash
+        run: |
+          git add *.png; for f in *.zip *.apk *.xml; do if test -f "$f"; then git add "$f"; fi; done
+          git -c user.name=tofo-tests -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'UI evidence'
+          git push origin HEAD:refs/heads/verify/${{ github.job }}-${{ github.run_id }}
   windows:
     timeout-minutes: 6
-    if: "!contains(github.event.head_commit.message, 'Collect')"
+    if: "!contains(github.event.head_commit.message, 'Android only')"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -58,3 +65,10 @@ jobs:
             *.zip
             *.png
             *.log
+      - name: Save validation evidence
+        if: always()
+        shell: bash
+        run: |
+          git add *.png; for f in *.zip *.apk *.xml; do if test -f "$f"; then git add "$f"; fi; done
+          git -c user.name=tofo-tests -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m 'UI evidence'
+          git push origin HEAD:refs/heads/verify/${{ github.job }}-${{ github.run_id }}
