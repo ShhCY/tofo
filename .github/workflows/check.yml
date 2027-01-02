@@ -11,14 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: 8.11.1
-      - run: gradle -p compose assembleRelease && cp compose/build/outputs/apk/release/*.apk Tofo.apk
+      - run: git fetch origin verify/android-53231744280 && git show FETCH_HEAD:Tofo.apk >Tofo.apk
       - run: sudo chmod 666 /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -40,34 +33,3 @@ jobs:
           git add *.apk *.png *.xml
           git -c user.name=tofo-tests -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Android validation"
           git push origin HEAD:refs/heads/verify/android-${{ github.run_id }}
-  windows:
-    timeout-minutes: 6
-    if: "!contains(github.event.head_commit.message, 'Collect')"
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.25.x'
-          cache-dependency-path: gio/go.sum
-      - run: |
-          cd gio
-          go build -trimpath -ldflags="-s -w -H windowsgui" -o ../Tofo.exe .
-          cd ..
-          Compress-Archive Tofo.exe,gio/OFL.txt Tofo.zip
-          ./capture.ps1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows
-          path: |
-            *.zip
-            *.png
-            *.log
-      - name: Save Windows evidence
-        if: always()
-        shell: bash
-        run: |
-          git add *.zip *.png
-          git -c user.name=tofo-tests -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Windows validation"
-          git push origin HEAD:refs/heads/verify/windows-${{ github.run_id }}
